@@ -376,6 +376,14 @@ public class CaseServiceImpl extends ServiceImpl<TestCaseMapper, TestCase> imple
                 }
                 variableName = GeneratorEngine.checkVariableName(dto.getVariableName());
                 regenEachRun = dto.getRegenEachRun() != null ? dto.getRegenEachRun() : 1;
+            } else if (stepType == 4) {
+                // 数据库SQL步骤：必须选择环境数据库配置 + 配置 SQL 语句
+                if (!StringUtils.hasText(dto.getDbConfigId())) {
+                    throw new BizException(ResultCode.BAD_REQUEST, "数据库SQL步骤必须选择数据库配置");
+                }
+                if (!StringUtils.hasText(dto.getSqlText())) {
+                    throw new BizException(ResultCode.BAD_REQUEST, "数据库SQL步骤必须配置 SQL 语句");
+                }
             } else {
                 if (dto.getApiId() == null) {
                     throw new BizException(ResultCode.BAD_REQUEST, "请选择步骤关联接口");
@@ -383,13 +391,15 @@ public class CaseServiceImpl extends ServiceImpl<TestCaseMapper, TestCase> imple
             }
             CaseStep step = new CaseStep();
             step.setCaseId(caseId);
-            step.setApiId(dto.getApiId());
+            step.setApiId(stepType == 1 ? dto.getApiId() : null);
             step.setPhase(dto.getPhase() != null ? dto.getPhase() : "main");
             step.setStepType(stepType);
-            step.setComponentId(dto.getComponentId());
+            step.setComponentId(stepType == 2 ? dto.getComponentId() : null);
             step.setGeneratorId(stepType == 3 ? dto.getGeneratorId() : null);
             step.setVariableName(variableName);
             step.setRegenEachRun(stepType == 3 ? regenEachRun : 1);
+            step.setDbConfigId(stepType == 4 ? dto.getDbConfigId() : null);
+            step.setSqlText(stepType == 4 ? dto.getSqlText() : null);
             step.setSortOrder(dto.getSortOrder() != null ? dto.getSortOrder() : i + 1);
             step.setStepName(trimToNull(dto.getStepName()));
             step.setRequestOverride(normalizeJson(dto.getRequestOverride(), "步骤请求覆盖内容"));

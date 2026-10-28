@@ -97,6 +97,10 @@
                   <el-tag size="small" type="info" class="method-tag">变量</el-tag>
                   <span class="tree-step-path">{{ step.variableName || step.generatorName || '未配置变量名' }}</span>
                 </template>
+                <template v-else-if="step.stepType === 4">
+                  <el-tag size="small" type="danger" class="method-tag">SQL</el-tag>
+                  <span class="tree-step-path">{{ step.dbName || step.stepName || '未选择数据库' }}</span>
+                </template>
                 <template v-else>
                   <el-tag size="small" type="warning" class="method-tag">组件</el-tag>
                   <span class="tree-step-path">{{ step.childComponentName || '未选择组件' }}</span>
@@ -147,6 +151,11 @@
                   <el-tag size="small" type="info" class="method-tag">变量</el-tag>
                   <span class="detail-api-path">{{ activeStep.generatorName || '未选择生成器' }}</span>
                 </template>
+                <template v-else-if="activeStep.stepType === 4">
+                  <span class="section-title">数据库SQL:</span>
+                  <el-tag size="small" type="danger" class="method-tag">SQL</el-tag>
+                  <span class="detail-api-path">{{ activeStep.dbName || '未选择数据库' }}</span>
+                </template>
                 <template v-else>
                   <span class="section-title">嵌套组件:</span>
                   <span class="detail-api-path">{{ activeStep.childComponentName || '未选择组件' }}</span>
@@ -178,6 +187,46 @@
                 <div class="field-label">每次执行重新生成</div>
                 <el-switch v-model="activeStep.regenEachRun" :active-value="1" :inactive-value="0" />
                 <span class="form-hint">关闭则整个执行过程固定同一值</span>
+              </div>
+            </template>
+
+            <!-- 数据库SQL步骤配置（stepType=4） -->
+            <template v-else-if="activeStep.stepType === 4">
+              <div class="step-form-item">
+                <div class="field-label">选择数据库</div>
+                <el-select
+                  v-model="activeStep.dbConfigId"
+                  placeholder="请选择数据库"
+                  filterable
+                  class="step-select"
+                  @change="onSqlDbChange(activeStep)"
+                >
+                  <el-option v-for="d in allEnvDbs" :key="d.value" :label="d.label" :value="d.value" />
+                </el-select>
+                <span v-if="allEnvDbs.length === 0" class="form-hint">请先在上方「环境列表」选择一个已配置数据库的环境</span>
+              </div>
+              <div class="step-form-item">
+                <div class="field-label">SQL 语句</div>
+                <el-input
+                  v-model="activeStep.sqlText"
+                  type="textarea"
+                  :rows="6"
+                  placeholder="支持 ${varName} 引用上一步提取的变量&#10;如：DELETE FROM t_order WHERE id = ${orderId}"
+                  class="code-textarea"
+                />
+              </div>
+              <div class="step-form-item">
+                <div class="field-label">返回变量名</div>
+                <el-input
+                  v-model="activeStep.responseVar"
+                  placeholder="SELECT 结果 / INSERT 自增主键写入该变量，供后续步骤 ${var} 引用"
+                  clearable
+                />
+              </div>
+              <div class="step-form-item">
+                <div class="field-label">失败继续</div>
+                <el-switch v-model="activeStep.continueOnFail" :active-value="1" :inactive-value="0" />
+                <span class="form-hint">清理步骤建议开启，清不掉不使整个组件判红</span>
               </div>
             </template>
 
@@ -244,10 +293,15 @@
           <div class="type-card-title">接口组件（推荐）</div>
           <div class="type-card-desc">由单个或多个接口按顺序组成；可配置请求头 / 请求参数 / 断言，复用性强。</div>
         </div>
+        <div class="type-card" :class="{ active: typeChosen === 'sql' }" @click="typeChosen = 'sql'">
+          <div class="type-card-title">数据库SQL</div>
+          <div class="type-card-desc">直连环境配置的数据库并执行 SQL（SELECT/INSERT/UPDATE/DELETE 等），用于数据准备与后置清理。</div>
+        </div>
       </div>
       <template #footer>
         <el-button @click="onBack">取消</el-button>
         <el-button v-if="typeChosen === 'api'" type="primary" @click="confirmType">下一步</el-button>
+        <el-button v-else-if="typeChosen === 'sql'" type="primary" @click="confirmSqlType">下一步</el-button>
         <template v-else-if="typeChosen === 'gen'">
           <el-button type="primary" @click="genDialogVisible = true">新建生成器</el-button>
           <el-button @click="selectGenVisible = true">选择已有生成器</el-button>
@@ -419,6 +473,7 @@ import type {
   CaseExecuteResult,
   ComponentStepSaveParams,
   DataGeneratorInfo,
+  DbConfig,
   EnvInfo,
   GeneratorStepSeed,
   OptionItem,
@@ -435,7 +490,7 @@ const projectId = computed(() => projectStore.currentProject?.id ?? 0)
 
 /* ============ 类型选择 ============ */
 const typeDialogVisible = ref(false)
-const typeChosen = ref<'' | 'api' | 'gen'>('')
+const typeChosen = ref<'' | 'api' | 'gen' | 'sql'>('')
 
 /* 生成器弹窗（新建 / 选择已有） */
 const genDialogVisible = ref(false)
@@ -469,6 +524,37 @@ function confirmType() {
   openEditor(null)
 }
 
+/** 新增数据库SQL步骤：先校验调试环境已配置数据库，再插入一条 stepType=4 步骤 */
+function confirmSqlType() {
+  if (typeChosen.value !== 'sql') return
+  typeDialogVisible.value = false
+  const step: StepEdit = {
+    _id: stepSeq++,
+    stepType: 4,
+    apiId: null,
+    childComponentId: null,
+    stepName: '',
+    responseVar: '',
+    isDisabled: 0,
+    continueOnFail: 0,
+    description: '',
+    dbConfigId: null,
+    dbName: '',
+    sqlText: '',
+    requestHeaders: '',
+    requestBody: '',
+    assertions: []
+  }
+  form.steps.push(step)
+  activeUid.value = step._id
+}
+
+/** SQL 步骤切换数据库时，回写展示用的库名称 */
+function onSqlDbChange(step: StepEdit) {
+  const db = allEnvDbs.value.find((d) => d.value === step.dbConfigId)
+  step.dbName = db ? db.label : ''
+}
+
 /* ============ 编辑表单（基础信息 + 步骤） ============ */
 const saving = ref(false)
 const editingId = ref<number | null>(null)
@@ -497,6 +583,12 @@ interface StepEdit {
   requestHeaders: string
   requestBody: string
   assertions: AssertionItem[]
+  /** 数据库SQL步骤（stepType=4）：引用环境配置的数据库ID */
+  dbConfigId?: string | null
+  /** 数据库SQL步骤展示用数据库名称 */
+  dbName?: string
+  /** 数据库SQL步骤：待执行的 SQL 语句 */
+  sqlText?: string
 }
 
 const form = reactive({
@@ -574,6 +666,39 @@ function stepStatusType(status: StepExecuteResult['status']): 'success' | 'dange
   if (status === 'FAILED') return 'danger'
   return 'info'
 }
+
+/** 解析环境 dbConfig（兼容旧版单对象），返回数据库配置数组 */
+function parseEnvDbList(json: string | null | undefined): DbConfig[] {
+  if (!json) return []
+  try {
+    const raw = JSON.parse(json)
+    const arr = Array.isArray(raw) ? raw : [raw]
+    return arr
+      .map((d: any, i: number) => ({
+        id: d.id || `db_${i}`,
+        name: d.name || `数据库${i + 1}`,
+        dbType: d.dbType || 'mysql',
+        host: d.host || '',
+        port: d.port || '',
+        dbName: d.dbName || '',
+        username: d.username || '',
+        password: d.password ?? ''
+      }))
+      .filter((d) => d.host)
+  } catch {
+    return []
+  }
+}
+
+/** 调试环境（debugEnvId）下配置的数据库列表，供 SQL 步骤选择 */
+const allEnvDbs = computed<{ value: string; label: string }[]>(() => {
+  const env = envOptions.value.find((e) => e.id === debugEnvId.value)
+  if (!env) return []
+  return parseEnvDbList(env.dbConfig).map((db) => ({
+    value: db.id as string,
+    label: db.name || db.host
+  }))
+})
 
 /** JSON 字符串格式化为缩进展示；非 JSON 原样返回 */
 function formatJson(text: string | null | undefined): string {
@@ -932,6 +1057,16 @@ async function handleSave() {
         return
       }
     }
+    if (s.stepType === 4) {
+      if (!s.dbConfigId) {
+        ElMessage.error(`第 ${i + 1} 个步骤未选择数据库`)
+        return
+      }
+      if (!s.sqlText || !s.sqlText.trim()) {
+        ElMessage.error(`第 ${i + 1} 个步骤未填写 SQL 语句`)
+        return
+      }
+    }
   }
 
   const projectId = projectStore.currentProject?.id
@@ -947,6 +1082,8 @@ async function handleSave() {
     generatorId: s.stepType === 3 ? s.generatorId ?? null : null,
     variableName: s.stepType === 3 ? s.variableName?.trim() || undefined : undefined,
     regenEachRun: s.stepType === 3 ? (s.regenEachRun === 1 ? 1 : 0) : undefined,
+    dbConfigId: s.stepType === 4 ? s.dbConfigId ?? undefined : undefined,
+    sqlText: s.stepType === 4 ? s.sqlText?.trim() || undefined : undefined,
     sortOrder: i + 1,
     stepName: s.stepName.trim() || undefined,
     responseVar: s.responseVar.trim() || undefined,
@@ -1244,6 +1381,10 @@ onMounted(() => {
 
 .step-form-item {
   margin-bottom: 14px;
+}
+
+.step-select {
+  width: 100%;
 }
 
 .field-label {

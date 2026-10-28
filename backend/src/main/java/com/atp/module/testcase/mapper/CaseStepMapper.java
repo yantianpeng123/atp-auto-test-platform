@@ -28,6 +28,8 @@ public interface CaseStepMapper extends BaseMapper<CaseStep> {
                    s.generator_id,
                    s.variable_name,
                    s.regen_each_run,
+                   s.db_config_id      AS dbConfigId,
+                   s.sql_text          AS sqlText,
                    s.sort_order,
                    s.step_name,
                    s.request_override,

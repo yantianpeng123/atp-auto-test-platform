@@ -16,6 +16,7 @@ import com.atp.module.base.mapper.ApiDefinitionMapper;
 import com.atp.module.env.entity.TestEnv;
 import com.atp.module.env.mapper.TestEnvMapper;
 import com.atp.module.execute.core.AssertionEngine;
+import com.atp.module.execute.core.DbExecutorService;
 import com.atp.module.execute.core.HttpExecutor;
 import com.atp.module.execute.core.HttpResponse;
 import com.atp.module.execute.core.VariableResolver;
@@ -94,6 +95,8 @@ public class ExecuteServiceImpl implements ExecuteService {
     private final ApiComponentStepMapper componentStepMapper;
     private final ApiComponentMapper apiComponentMapper;
     private final DataGeneratorMapper dataGeneratorMapper;
+
+    private final DbExecutorService dbExecutorService;
 
     private final ApplicationEventPublisher eventPublisher;
 
@@ -242,6 +245,11 @@ public class ExecuteServiceImpl implements ExecuteService {
             return generateVariable(stepVO, variables, builder, start);
         }
 
+        // 数据库SQL步骤（stepType=4）：不发起 HTTP 请求，直连 SUT 库执行通用 SQL
+        if (stepType == 4) {
+            return executeSqlStep(stepVO, env, resolver, variables, builder, start);
+        }
+
         try {
             ApiDefinition api = apiDefinitionMapper.selectById(stepVO.getApiId());
             if (api == null) {
@@ -359,6 +367,66 @@ public class ExecuteServiceImpl implements ExecuteService {
                     .status("PASSED")
                     .durationMs(System.currentTimeMillis() - start)
                     .build();
+        } catch (Exception e) {
+            return builder.status("ERROR").errorMsg(e.getMessage())
+                    .durationMs(System.currentTimeMillis() - start).build();
+        }
+    }
+
+    /**
+     * 数据库SQL步骤（stepType=4）：直连「环境配置的 SUT 库」执行通用 SQL（SELECT/INSERT/UPDATE/DELETE 等），
+     * 把结果写入执行明细，并可选写入响应变量供后续步骤引用。
+     *
+     * <p>与 HTTP / 生成变量步骤的差异：没有 statusCode / 响应头，报告里用 {@code method=SQL}、
+     * {@code url=db://<库名>} 标识；查询结果与影响行数放在 responseBody 便于追溯。
+     */
+    private StepExecuteVO executeSqlStep(CaseStepVO stepVO, TestEnv env, VariableResolver resolver,
+                                        Variables variables, StepExecuteVO.StepExecuteVOBuilder builder, long start) {
+        try {
+            String dbConfigId = stepVO.getDbConfigId();
+            String rawSql = stepVO.getSqlText();
+            if (!StringUtils.hasText(dbConfigId)) {
+                return builder.status("ERROR").errorMsg("数据库SQL步骤未选择数据库配置")
+                        .durationMs(System.currentTimeMillis() - start).build();
+            }
+            if (!StringUtils.hasText(rawSql)) {
+                return builder.status("ERROR").errorMsg("数据库SQL步骤未配置 SQL 语句")
+                        .durationMs(System.currentTimeMillis() - start).build();
+            }
+
+            // 变量替换（${var}）→ 实际 SQL
+            String sql = resolver.resolve(rawSql);
+            DbExecutorService.SqlExecuteResult result = dbExecutorService.executeSql(env, dbConfigId, sql);
+
+            // 写入响应变量（供后续步骤引用）
+            if (StringUtils.hasText(stepVO.getResponseVar())) {
+                String varValue = result.isQuery()
+                        ? JSONUtil.toJsonStr(result.getRows())
+                        : JSONUtil.toJsonStr(java.util.Map.of(
+                        "affectedRows", result.getAffectedRows(),
+                        "generatedKeys", result.getGeneratedKeys()));
+                variables.put(stepVO.getResponseVar(), varValue);
+            }
+
+            JSONObject trace = JSONUtil.createObj()
+                    .set("dbConfigId", dbConfigId)
+                    .set("dbName", result.getDbName())
+                    .set("sql", sql)
+                    .set("query", result.isQuery())
+                    .set("affectedRows", result.getAffectedRows())
+                    .set("generatedKeys", result.getGeneratedKeys())
+                    .set("rows", result.getRows());
+            return builder
+                    .method("SQL")
+                    .url("db://" + (result.getDbName() != null ? result.getDbName() : dbConfigId))
+                    .requestBody(sql)
+                    .responseBody(trace.toStringPretty())
+                    .status("PASSED")
+                    .durationMs(System.currentTimeMillis() - start)
+                    .build();
+        } catch (BizException e) {
+            return builder.status("ERROR").errorMsg(e.getMessage())
+                    .durationMs(System.currentTimeMillis() - start).build();
         } catch (Exception e) {
             return builder.status("ERROR").errorMsg(e.getMessage())
                     .durationMs(System.currentTimeMillis() - start).build();

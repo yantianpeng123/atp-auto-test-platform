@@ -437,6 +437,7 @@
           <el-select v-model="extForm.type" class="ext-dialog-select" @change="onExtTypeChange">
             <el-option :value="2" label="公共接口组件" />
             <el-option :value="3" label="生成变量（数据生成器）" />
+            <el-option :value="4" label="数据库SQL" />
           </el-select>
         </el-form-item>
 
@@ -458,7 +459,7 @@
           <el-switch v-model="extForm.regenEachRun" :active-value="1" :inactive-value="0" />
         </el-form-item>
 
-        <el-form-item v-if="extForm.type !== 3" label="选择组件" required>
+        <el-form-item v-if="extForm.type === 2" label="选择组件" required>
           <el-select
             v-model="extForm.componentId"
             placeholder="请选择公共接口组件"
@@ -469,11 +470,35 @@
             <el-option v-for="c in componentOptions" :key="c.id" :label="c.name" :value="c.id" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="extForm.type !== 3" label="扩展名称">
-          <el-input v-model="extForm.stepName" placeholder="默认取组件名称" clearable />
+
+        <el-form-item v-if="extForm.type === 4" label="选择数据库" required>
+          <el-select
+            v-model="extForm.dbConfigId"
+            placeholder="请选择数据库配置"
+            filterable
+            class="ext-dialog-select"
+          >
+            <el-option v-for="d in allEnvDbs" :key="d.value" :label="d.label" :value="d.value" />
+          </el-select>
+          <div v-if="allEnvDbs.length === 0" class="ext-tip">
+            当前项目下环境均未配置数据库，请先在「环境配置」中添加数据库
+          </div>
         </el-form-item>
-        <el-form-item v-if="extForm.type !== 3" label="返回数据变量">
-          <el-input v-model="extForm.responseVar" placeholder="如 token，供后续步骤 ${token} 引用" clearable />
+        <el-form-item v-if="extForm.type === 4" label="SQL 语句" required>
+          <el-input
+            v-model="extForm.sqlText"
+            type="textarea"
+            :rows="4"
+            placeholder="待执行的 SQL，支持 ${var} 引用变量，如：DELETE FROM t_order WHERE id = ${orderId}"
+            class="code-textarea"
+          />
+        </el-form-item>
+
+        <el-form-item v-if="extForm.type === 2 || extForm.type === 4" label="扩展名称">
+          <el-input v-model="extForm.stepName" :placeholder="extForm.type === 4 ? '默认取数据库配置名称' : '默认取组件名称'" clearable />
+        </el-form-item>
+        <el-form-item v-if="extForm.type === 2 || extForm.type === 4" label="返回数据变量">
+          <el-input v-model="extForm.responseVar" placeholder="如 result，供后续步骤 ${result} 引用；SELECT 结果可写入该变量" clearable />
         </el-form-item>
         <el-form-item label="是否禁用">
           <el-switch v-model="extForm.isDisabled" :active-value="1" :inactive-value="0" />
@@ -492,7 +517,7 @@
         <el-button @click="extDialogVisible = false">取消</el-button>
         <el-button
           type="primary"
-          :disabled="extForm.type === 3 ? !extForm.generatorId : !extForm.componentId"
+          :disabled="extSubmitDisabled"
           @click="confirmExtension"
         >确定</el-button>
       </template>
@@ -596,6 +621,7 @@ import type {
   CaseExecuteResult,
   CaseExtensionStep,
   DataGeneratorInfo,
+  DbConfig,
   EnvInfo,
   OptionItem,
   StepExecuteResult,
@@ -645,6 +671,12 @@ interface StepFormItem {
   variableName?: string
   /** 生成变量步骤：每次执行是否重新生成 */
   regenEachRun?: number
+  /** 数据库SQL步骤（stepType=4）：引用环境配置的数据库ID */
+  dbConfigId?: string | null
+  /** 数据库SQL步骤（stepType=4）：展示用数据库名称 */
+  dbName?: string | null
+  /** 数据库SQL步骤（stepType=4）：待执行的 SQL 语句 */
+  sqlText?: string | null
   /** 全局组件映射（id → 名称），用于扩展表格展示 */
   sortOrder?: number
   stepName?: string
@@ -976,7 +1008,50 @@ const extForm = reactive({
   isDisabled: 0,
   promoteGlobal: 0,
   continueOnFail: 0,
-  description: ''
+  description: '',
+  dbConfigId: null as string | null,
+  dbName: '',
+  sqlText: ''
+})
+
+/** 扩展弹框确定按钮是否禁用（按扩展类型分别校验必填项） */
+const extSubmitDisabled = computed(() => {
+  if (extForm.type === 3) return !extForm.generatorId
+  if (extForm.type === 2) return !extForm.componentId
+  if (extForm.type === 4) return !extForm.dbConfigId || !extForm.sqlText.trim()
+  return !extForm.componentId
+})
+
+/** 解析环境 dbConfig（兼容旧版单对象），返回数据库配置数组 */
+function parseEnvDbList(json: string | null | undefined): DbConfig[] {
+  if (!json) return []
+  try {
+    const raw = JSON.parse(json)
+    const arr = Array.isArray(raw) ? raw : [raw]
+    return arr.map((d: any, i: number) => ({
+      id: d.id || `db_${i}`,
+      name: d.name || `数据库${i + 1}`,
+      dbType: d.dbType || 'mysql',
+      host: d.host || '',
+      port: d.port || '',
+      dbName: d.dbName || '',
+      username: d.username || '',
+      password: d.password ?? ''
+    }))
+  } catch {
+    return []
+  }
+}
+
+/** 所有环境下配置的数据库（环境名 + 库名），供 SQL 步骤选择 */
+const allEnvDbs = computed<{ value: string; label: string }[]>(() => {
+  const list: { value: string; label: string }[] = []
+  for (const env of envOptions.value) {
+    for (const db of parseEnvDbList(env.dbConfig)) {
+      if (db.id) list.push({ value: db.id, label: `${env.name} / ${db.name || db.host}` })
+    }
+  }
+  return list
 })
 
 function openExtensionDialog(phase: 'pre' | 'post', step?: CaseExtensionStep) {
@@ -995,6 +1070,9 @@ function openExtensionDialog(phase: 'pre' | 'post', step?: CaseExtensionStep) {
     extForm.promoteGlobal = step.promoteGlobal
     extForm.continueOnFail = step.continueOnFail
     extForm.description = step.description || ''
+    extForm.dbConfigId = step.dbConfigId ?? null
+    extForm.dbName = step.dbName || ''
+    extForm.sqlText = step.sqlText || ''
   } else {
     extForm.type = 2
     extForm.componentId = null
@@ -1013,11 +1091,14 @@ function openExtensionDialog(phase: 'pre' | 'post', step?: CaseExtensionStep) {
 }
 
 function onExtTypeChange() {
-  // 切换扩展类型时清空另一分支的已选值，避免脏数据落库
+  // 切换扩展类型时清空其它分支的已选值，避免脏数据落库
   extForm.componentId = null
   extForm.generatorId = null
   extForm.generatorName = ''
   extForm.variableName = ''
+  extForm.dbConfigId = null
+  extForm.dbName = ''
+  extForm.sqlText = ''
   extForm.stepName = ''
 }
 
@@ -1042,6 +1123,9 @@ function confirmExtension() {
   let variableName: string | undefined
   let componentId: number | null = null
   let componentName: string | undefined
+  let dbConfigId: string | null = null
+  let dbName: string | undefined
+  let sqlText: string | undefined
 
   if (extForm.type === 3) {
     if (!extForm.generatorId) return
@@ -1049,6 +1133,13 @@ function confirmExtension() {
     generatorName = g?.name || ''
     name = extForm.stepName || generatorName
     variableName = extForm.variableName.trim() || undefined
+  } else if (extForm.type === 4) {
+    if (!extForm.dbConfigId || !extForm.sqlText.trim()) return
+    dbConfigId = extForm.dbConfigId
+    const db = allEnvDbs.value.find((d) => d.value === extForm.dbConfigId)
+    dbName = db?.label || ''
+    name = extForm.stepName || dbName
+    sqlText = extForm.sqlText.trim()
   } else {
     if (!extForm.componentId) return
     const c = componentOptions.value.find((x) => x.id === extForm.componentId!)
@@ -1067,6 +1158,9 @@ function confirmExtension() {
       step.generatorName = generatorName
       step.variableName = variableName
       step.regenEachRun = extForm.regenEachRun
+      step.dbConfigId = dbConfigId
+      step.dbName = dbName
+      step.sqlText = sqlText
       step.stepName = name
       step.responseVar = extForm.responseVar.trim() || undefined
       step.isDisabled = extForm.isDisabled
@@ -1089,6 +1183,9 @@ function confirmExtension() {
       generatorName,
       variableName,
       regenEachRun: extForm.regenEachRun,
+      dbConfigId,
+      dbName,
+      sqlText,
       sortOrder: 0,
       stepName: name,
       requestOverride: '',
@@ -1409,6 +1506,15 @@ async function handleSubmit() {
         ElMessage.error(`第 ${i + 1} 步未选择组合组件`)
         return
       }
+    } else if (step.stepType === 4) {
+      if (!step.dbConfigId) {
+        ElMessage.error(`第 ${i + 1} 步未选择数据库`)
+        return
+      }
+      if (!step.sqlText?.trim()) {
+        ElMessage.error(`第 ${i + 1} 步未填写 SQL 语句`)
+        return
+      }
     } else if (step.phase === 'main') {
       if (!step.apiId) {
         ElMessage.error(`第 ${i + 1} 步未选择接口`)
@@ -1441,6 +1547,8 @@ async function handleSubmit() {
     generatorId: s.stepType === 3 ? s.generatorId ?? undefined : undefined,
     variableName: s.stepType === 3 ? s.variableName?.trim() || undefined : undefined,
     regenEachRun: s.stepType === 3 ? (s.regenEachRun === 1 ? 1 : 0) : undefined,
+    dbConfigId: s.stepType === 4 ? s.dbConfigId ?? undefined : undefined,
+    sqlText: s.stepType === 4 ? s.sqlText?.trim() || undefined : undefined,
     sortOrder: i + 1,
     stepName: s.stepName?.trim() || undefined,
     requestOverride: buildRequestOverride(s.requestHeaders, s.requestParams) || undefined,
@@ -1512,6 +1620,9 @@ onMounted(async () => {
           generatorName: s.generatorId ? generatorMap.value[s.generatorId] : undefined,
           variableName: s.variableName || undefined,
           regenEachRun: s.regenEachRun ?? 0,
+          dbConfigId: s.dbConfigId ?? null,
+          dbName: s.dbName || undefined,
+          sqlText: s.sqlText || undefined,
           sortOrder: s.sortOrder,
           stepName: s.stepName || '',
           requestOverride: s.requestOverride || '',
@@ -1953,6 +2064,13 @@ onMounted(async () => {
 /* 扩展弹框 */
 .ext-dialog-select {
   width: 100%;
+}
+
+.ext-tip {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #e6a23c;
+  line-height: 1.5;
 }
 
 /* ---------- 代码文本框 ---------- */

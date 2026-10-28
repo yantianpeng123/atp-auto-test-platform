@@ -300,8 +300,14 @@ export interface EnvUpdateParams {
   dbConfig?: string
 }
 
-/** 数据库配置（dbConfig 解析后的结构） */
+/** 数据库配置（dbConfig 解析后的结构；环境可配置多个，整体以数组形式存入 dbConfig 字段） */
 export interface DbConfig {
+  /** 配置唯一标识（前端生成，供步骤引用），如 db_x7f3 */
+  id?: string
+  /** 显示名称，如：主库 / 从库 */
+  name?: string
+  /** 数据库类型：mysql / oracle，默认 mysql */
+  dbType?: string
   host: string
   port: string
   dbName: string
@@ -370,6 +376,12 @@ export interface CaseStepInfo {
   promoteGlobal?: number
   continueOnFail?: number
   description?: string | null
+  /** 数据库SQL步骤（stepType=4）：引用环境配置的数据库ID */
+  dbConfigId?: string | null
+  /** 数据库SQL步骤（stepType=4）：展示用数据库名称 */
+  dbName?: string | null
+  /** 数据库SQL步骤（stepType=4）：待执行的 SQL 语句 */
+  sqlText?: string | null
 }
 
 /** 步骤入参（嵌套在用例创建/编辑中） */
@@ -396,6 +408,10 @@ export interface StepParams {
   variableName?: string
   /** 生成变量步骤：每次执行是否重新生成，1-是 0-否 */
   regenEachRun?: number
+  /** 数据库SQL步骤（stepType=4）：引用环境配置的数据库ID */
+  dbConfigId?: string
+  /** 数据库SQL步骤（stepType=4）：待执行的 SQL 语句 */
+  sqlText?: string
 }
 
 /** 组合组件出参（含子步骤） */
@@ -435,6 +451,12 @@ export interface ComponentStepInfo {
   isDisabled?: number
   continueOnFail?: number
   description?: string | null
+  /** 数据库SQL步骤（stepType=4）：引用环境配置的数据库ID */
+  dbConfigId?: string | null
+  /** 数据库SQL步骤（stepType=4）：展示用数据库名称 */
+  dbName?: string | null
+  /** 数据库SQL步骤（stepType=4）：待执行的 SQL 语句 */
+  sqlText?: string | null
   apiName?: string | null
   apiMethod?: string | null
   apiPath?: string | null
@@ -473,6 +495,10 @@ export interface ComponentStepSaveParams {
   isDisabled?: number
   continueOnFail?: number
   description?: string
+  /** 数据库SQL步骤（stepType=4）：引用环境配置的数据库ID */
+  dbConfigId?: string
+  /** 数据库SQL步骤（stepType=4）：待执行的 SQL 语句 */
+  sqlText?: string
 }
 
 /** 用例步骤扩展（前置/后置），用于扩展表格展示 */
@@ -497,6 +523,12 @@ export interface CaseExtensionStep {
   variableName?: string
   /** 生成变量步骤：每次执行是否重新生成 */
   regenEachRun?: number
+  /** 数据库SQL步骤（stepType=4）：引用环境配置的数据库ID */
+  dbConfigId?: string | null
+  /** 数据库SQL步骤（stepType=4）：展示用数据库名称 */
+  dbName?: string | null
+  /** 数据库SQL步骤（stepType=4）：待执行的 SQL 语句 */
+  sqlText?: string | null
 }
 
 /* ============ 数据生成器（前端先行，后端待补） ============ */

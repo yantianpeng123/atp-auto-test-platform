@@ -95,26 +95,39 @@
 
         <el-form-item label="数据库配置">
           <div class="db-editor">
-            <div class="db-row">
-              <el-input v-model="form.db.host" placeholder="主机地址" />
-              <el-input v-model="form.db.port" placeholder="端口" class="db-port" />
+            <div v-for="(db, idx) in form.databases" :key="db.id || idx" class="db-block">
+              <div class="db-block-head">
+                <el-input v-model="db.name" placeholder="配置名称，如：主库" class="db-name" />
+                <el-select v-model="db.dbType" placeholder="类型" class="db-type">
+                  <el-option label="MySQL" value="mysql" />
+                  <el-option label="Oracle" value="oracle" />
+                </el-select>
+                <el-button link type="danger" :icon="Delete" @click="handleRemoveDb(idx)">删除</el-button>
+              </div>
+              <div class="db-row">
+                <el-input v-model="db.host" placeholder="主机地址" />
+                <el-input v-model="db.port" placeholder="端口" class="db-port" />
+              </div>
+              <div class="db-row">
+                <el-input v-model="db.dbName" placeholder="库名" />
+                <el-input v-model="db.username" placeholder="用户名" />
+              </div>
+              <el-input v-model="db.password" placeholder="密码" show-password class="db-pwd" />
+              <div class="db-actions">
+                <el-button
+                  type="primary"
+                  plain
+                  :icon="Link"
+                  :loading="testingConnectionIdx === idx"
+                  :disabled="!dbReady(db)"
+                  @click="handleTestConnection(db, idx)"
+                >
+                  测试链接
+                </el-button>
+              </div>
             </div>
-            <div class="db-row">
-              <el-input v-model="form.db.dbName" placeholder="库名" />
-              <el-input v-model="form.db.username" placeholder="用户名" />
-            </div>
-            <el-input v-model="form.db.password" placeholder="密码" show-password class="db-pwd" />
-            <div class="db-actions">
-              <el-button
-                type="primary"
-                plain
-                :icon="Link"
-                :loading="testingConnection"
-                @click="handleTestConnection"
-              >
-                测试链接
-              </el-button>
-            </div>
+            <el-button link type="primary" :icon="Plus" @click="handleAddDb">添加数据库配置</el-button>
+            <div v-if="form.databases.length === 0" class="db-empty">暂未配置数据库</div>
           </div>
         </el-form-item>
       </el-form>
@@ -144,7 +157,7 @@ const projectStore = useProjectStore()
 
 const loading = ref(false)
 const submitting = ref(false)
-const testingConnection = ref(false)
+const testingConnectionIdx = ref<number | null>(null)
 const list = ref<EnvInfo[]>([])
 const total = ref(0)
 const dialogVisible = ref(false)
@@ -163,7 +176,7 @@ const form = reactive({
   name: '',
   baseUrl: '',
   headers: [] as HeaderRow[],
-  db: { host: '', port: '', dbName: '', username: '', password: '' } as DbConfig
+  databases: [] as DbConfig[]
 })
 
 const rules: FormRules = {
@@ -188,16 +201,9 @@ function headerSummary(json: string | null): string {
 }
 
 function dbSummary(json: string | null): string {
-  if (!json) return '—'
-  try {
-    const db = JSON.parse(json) as Partial<DbConfig>
-    if (!db.host) return '—'
-    const port = db.port ? `:${db.port}` : ''
-    const name = db.dbName ? `/${db.dbName}` : ''
-    return `${db.host}${port}${name}`
-  } catch {
-    return '—'
-  }
+  const list = parseDbConfig(json)
+  if (list.length === 0) return '—'
+  return list.map((d) => d.name || d.host || '未命名').join('、')
 }
 
 async function loadList() {
@@ -231,7 +237,7 @@ function resetForm() {
   form.name = ''
   form.baseUrl = ''
   form.headers = []
-  form.db = { host: '', port: '', dbName: '', username: '', password: '' }
+  form.databases = []
 }
 
 function handleOpenCreate() {
@@ -246,11 +252,7 @@ function handleOpenEdit(row: EnvInfo) {
   form.name = row.name
   form.baseUrl = row.baseUrl || ''
   form.headers = parseHeaders(row.headers)
-  try {
-    form.db = { host: '', port: '', dbName: '', username: '', password: '', ...(row.dbConfig ? JSON.parse(row.dbConfig) : {}) }
-  } catch {
-    form.db = { host: '', port: '', dbName: '', username: '', password: '' }
-  }
+  form.databases = parseDbConfig(row.dbConfig)
   dialogVisible.value = true
   formEl.value?.clearValidate()
 }
@@ -263,11 +265,10 @@ function handleRemoveHeader(index: number) {
   form.headers.splice(index, 1)
 }
 
-/** 测试数据库连接：信息填写完整才允许点击，结果以弹框提示 */
-async function handleTestConnection() {
-  const { host, port, dbName, username, password } = form.db
-  const portStr = String(port ?? '').trim()
-  if (!host.trim() || !portStr || !dbName.trim() || !username.trim() || !password) {
+/** 测试单条数据库连接：信息填写完整才允许点击，结果以消息提示 */
+async function handleTestConnection(db: DbConfig, idx: number) {
+  const portStr = String(db.port ?? '').trim()
+  if (!dbReady(db)) {
     ElMessage.warning('请先填写完整的数据库信息（主机、端口、库名、用户名、密码）')
     return
   }
@@ -276,14 +277,14 @@ async function handleTestConnection() {
     return
   }
 
-  testingConnection.value = true
+  testingConnectionIdx.value = idx
   try {
     const ok = await testDbConnection({
-      host: host.trim(),
+      host: db.host.trim(),
       port: portStr,
-      dbName: dbName.trim(),
-      username: username.trim(),
-      password
+      dbName: db.dbName.trim(),
+      username: db.username.trim(),
+      password: db.password ?? ''
     })
     if (ok) {
       ElMessage.success('链接成功')
@@ -293,7 +294,7 @@ async function handleTestConnection() {
   } catch {
     ElMessage.error('链接失败')
   } finally {
-    testingConnection.value = false
+    testingConnectionIdx.value = null
   }
 }
 
@@ -309,16 +310,61 @@ function buildHeadersJson(): string | undefined {
 }
 
 function buildDbJson(): string | undefined {
-  const { host, port, dbName, username, password } = form.db
-  const hasValue = [host, port, dbName, username, password].some((v) => v && String(v).trim())
-  if (!hasValue) return undefined
-  return JSON.stringify({
-    host: String(host || '').trim(),
-    port: String(port || '').trim(),
-    dbName: String(dbName || '').trim(),
-    username: String(username || '').trim(),
-    password: String(password ?? '')
-  })
+  const valid = form.databases.filter((db) =>
+    [db.host, db.port, db.dbName, db.username, db.password].some((v) => v && String(v).trim())
+  )
+  if (valid.length === 0) return undefined
+  return JSON.stringify(
+    valid.map((db) => ({
+      id: db.id || genDbId(),
+      name: db.name?.trim() || '',
+      dbType: db.dbType || 'mysql',
+      host: String(db.host || '').trim(),
+      port: String(db.port || '').trim(),
+      dbName: String(db.dbName || '').trim(),
+      username: String(db.username || '').trim(),
+      password: String(db.password ?? '')
+    }))
+  )
+}
+
+/** 生成数据库配置唯一标识 */
+function genDbId(): string {
+  return 'db_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+}
+
+/** 解析 dbConfig 字符串（兼容旧版单对象格式）为数据库配置数组 */
+function parseDbConfig(json: string | null): DbConfig[] {
+  if (!json) return []
+  try {
+    const raw = JSON.parse(json)
+    const arr = Array.isArray(raw) ? raw : [raw]
+    return arr.map((d: any, i: number) => ({
+      id: d.id || genDbId(),
+      name: d.name || `数据库${i + 1}`,
+      dbType: d.dbType || 'mysql',
+      host: d.host || '',
+      port: d.port || '',
+      dbName: d.dbName || '',
+      username: d.username || '',
+      password: d.password ?? ''
+    }))
+  } catch {
+    return []
+  }
+}
+
+/** 单条数据库配置是否可测试/可保存 */
+function dbReady(db: DbConfig): boolean {
+  return !!(db.host?.trim() && String(db.port ?? '').trim() && db.dbName?.trim() && db.username?.trim() && db.password)
+}
+
+function handleAddDb() {
+  form.databases.push({ id: genDbId(), name: '', dbType: 'mysql', host: '', port: '', dbName: '', username: '', password: '' })
+}
+
+function handleRemoveDb(idx: number) {
+  form.databases.splice(idx, 1)
 }
 
 async function handleSubmit() {
@@ -474,5 +520,38 @@ onMounted(loadList)
 .db-actions {
   display: flex;
   justify-content: flex-end;
+}
+
+/* ---------- 多数据库配置列表 ---------- */
+.db-block {
+  width: 100%;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: #fafbfc;
+}
+
+.db-block-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.db-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.db-type {
+  width: 110px;
+  flex: none;
+}
+
+.db-empty {
+  color: #c0c4cc;
+  font-size: 13px;
+  padding: 4px 0;
 }
 </style>

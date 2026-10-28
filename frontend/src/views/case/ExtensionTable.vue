@@ -17,6 +17,7 @@
         <template #default="{ row }">
           <el-tag v-if="row.stepType === 2" type="warning" size="small">公共接口组件</el-tag>
           <el-tag v-else-if="row.stepType === 3" type="success" size="small">生成变量</el-tag>
+          <el-tag v-else-if="row.stepType === 4" type="danger" size="small">数据库SQL</el-tag>
           <el-tag v-else size="small">其他类型</el-tag>
         </template>
       </el-table-column>
@@ -37,6 +38,7 @@
       <el-table-column label="扩展说明" min-width="140">
         <template #default="{ row }">
           <span v-if="row.description" class="ext-desc">{{ row.description }}</span>
+          <span v-else-if="row.stepType === 4 && row.sqlText" class="ext-sql">{{ row.sqlText }}</span>
           <span v-else class="ext-muted">—</span>
         </template>
       </el-table-column>
@@ -74,6 +76,7 @@ defineEmits<{
 
 function extName(row: CaseExtensionStep): string {
   if (row.stepName) return row.stepName
+  if (row.stepType === 4 && row.dbName) return row.dbName
   if (row.stepType === 3 && row.generatorId) {
     return props.generatorMap?.[row.generatorId] || `生成器 #${row.generatorId}`
   }
@@ -98,6 +101,16 @@ function extName(row: CaseExtensionStep): string {
 }
 .ext-desc {
   color: #606266;
+}
+.ext-sql {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-size: 12px;
+  color: #c4564a;
 }
 .ext-muted {
   color: #c0c4cc;

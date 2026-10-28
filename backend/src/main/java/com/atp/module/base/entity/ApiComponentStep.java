@@ -40,6 +40,12 @@ public class ApiComponentStep {
     /** 每轮是否重新生成值：0-否 1-是（stepType=3；当前一律每轮重算） */
     private Integer regenEachRun;
 
+    /** 引用的环境数据库配置ID（stepType=4 数据库SQL步骤） */
+    private String dbConfigId;
+
+    /** 待执行的 SQL 语句（stepType=4 数据库SQL步骤） */
+    private String sqlText;
+
     private Integer sortOrder;
 
     private String stepName;

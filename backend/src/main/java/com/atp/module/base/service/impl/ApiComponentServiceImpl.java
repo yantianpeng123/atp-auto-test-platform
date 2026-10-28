@@ -154,6 +154,14 @@ public class ApiComponentServiceImpl extends ServiceImpl<ApiComponentMapper, Api
                 }
                 variableName = GeneratorEngine.checkVariableName(dto.getVariableName());
                 regenEachRun = dto.getRegenEachRun() != null ? dto.getRegenEachRun() : 1;
+            } else if (stepType == 4) {
+                // 数据库SQL步骤：必须选择环境数据库配置 + 配置 SQL 语句
+                if (!StringUtils.hasText(dto.getDbConfigId())) {
+                    throw new BizException(ResultCode.BAD_REQUEST, "数据库SQL步骤必须选择数据库配置");
+                }
+                if (!StringUtils.hasText(dto.getSqlText())) {
+                    throw new BizException(ResultCode.BAD_REQUEST, "数据库SQL步骤必须配置 SQL 语句");
+                }
             } else {
                 if (dto.getApiId() == null) {
                     throw new BizException(ResultCode.BAD_REQUEST, "接口步骤必须选择关联接口");
@@ -162,11 +170,13 @@ public class ApiComponentServiceImpl extends ServiceImpl<ApiComponentMapper, Api
             ApiComponentStep step = new ApiComponentStep();
             step.setComponentId(componentId);
             step.setStepType(stepType);
-            step.setApiId(dto.getApiId());
-            step.setChildComponentId(dto.getChildComponentId());
+            step.setApiId(stepType == 1 ? dto.getApiId() : null);
+            step.setChildComponentId(stepType == 2 ? dto.getChildComponentId() : null);
             step.setGeneratorId(stepType == 3 ? dto.getGeneratorId() : null);
             step.setVariableName(variableName);
             step.setRegenEachRun(stepType == 3 ? regenEachRun : 1);
+            step.setDbConfigId(stepType == 4 ? dto.getDbConfigId() : null);
+            step.setSqlText(stepType == 4 ? dto.getSqlText() : null);
             step.setSortOrder(dto.getSortOrder() != null ? dto.getSortOrder() : i + 1);
             step.setStepName(trimToNull(dto.getStepName()));
             step.setRequestOverride(trimToNull(dto.getRequestOverride()));
