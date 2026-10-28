@@ -262,14 +262,13 @@ export interface ApiUpdateParams {
  * 测试环境
  */
 
-/** 环境出参（headers / dbConfig 为 JSON 字符串，前端自行解析展示） */
+/** 环境出参（headers 为 JSON 字符串，前端自行解析展示；数据库配置改由 getEnvDbConfigs 单独获取） */
 export interface EnvInfo {
   id: number
   projectId: number
   name: string
   baseUrl: string | null
   headers: string | null
-  dbConfig: string | null
   createTime: string
   updateTime: string
 }
@@ -288,7 +287,8 @@ export interface EnvCreateParams {
   name: string
   baseUrl?: string
   headers?: string
-  dbConfig?: string
+  /** 数据库配置列表（落到 tb_test_env_db） */
+  databases?: DbConfig[]
 }
 
 /** 编辑环境入参 */
@@ -297,22 +297,37 @@ export interface EnvUpdateParams {
   name: string
   baseUrl?: string
   headers?: string
-  dbConfig?: string
+  /** 数据库配置列表（落到 tb_test_env_db） */
+  databases?: DbConfig[]
 }
 
-/** 数据库配置（dbConfig 解析后的结构；环境可配置多个，整体以数组形式存入 dbConfig 字段） */
+/** 数据库配置（环境表单与 tb_test_env_db 行结构一致；一个环境可配置多个） */
 export interface DbConfig {
-  /** 配置唯一标识（前端生成，供步骤引用），如 db_x7f3 */
+  /** 配置唯一标识（前端生成，供步骤引用），如 db_x7f3；编辑已有配置时为后端返回的 id */
   id?: string
   /** 显示名称，如：主库 / 从库 */
   name?: string
-  /** 数据库类型：mysql / oracle，默认 mysql */
+  /** 数据库类型：mysql / oracle / postgresql，默认 mysql */
   dbType?: string
   host: string
   port: string
   dbName: string
   username: string
   password: string
+}
+
+/** 数据库配置出参（GET /env/db-configs，含所属环境名称） */
+export interface DbConfigInfo {
+  id: string
+  envId: number
+  envName: string
+  name: string | null
+  dbType: string | null
+  host: string
+  port: string | null
+  dbName: string | null
+  username: string | null
+  password: string | null
 }
 
 /**

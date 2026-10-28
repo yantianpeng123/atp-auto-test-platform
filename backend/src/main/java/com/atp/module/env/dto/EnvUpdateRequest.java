@@ -5,6 +5,8 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
+import java.util.List;
+
 /**
  * 编辑环境入参
  */
@@ -24,6 +26,6 @@ public class EnvUpdateRequest {
     /** 全局请求头，JSON 字符串 */
     private String headers;
 
-    /** 数据库配置，JSON 字符串 */
-    private String dbConfig;
+    /** 数据库配置列表（落到 tb_test_env_db，一个环境可配置多个 SUT 库） */
+    private List<DbConfigItem> databases;
 }

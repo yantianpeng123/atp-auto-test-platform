@@ -454,7 +454,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Bottom, Delete, Plus, Top } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { getApiList, getModuleOptions } from '@/api/base'
-import { getEnvList } from '@/api/env'
+import { getEnvDbConfigs, getEnvList } from '@/api/env'
 import {
   getComponentList,
   getComponentDetail,
@@ -473,7 +473,7 @@ import type {
   CaseExecuteResult,
   ComponentStepSaveParams,
   DataGeneratorInfo,
-  DbConfig,
+  DbConfigInfo,
   EnvInfo,
   GeneratorStepSeed,
   OptionItem,
@@ -667,38 +667,33 @@ function stepStatusType(status: StepExecuteResult['status']): 'success' | 'dange
   return 'info'
 }
 
-/** 解析环境 dbConfig（兼容旧版单对象），返回数据库配置数组 */
-function parseEnvDbList(json: string | null | undefined): DbConfig[] {
-  if (!json) return []
+/** 调试环境（debugEnvId）下配置的数据库列表（来自 tb_test_env_db），供 SQL 步骤选择 */
+const dbConfigs = ref<DbConfigInfo[]>([])
+
+const allEnvDbs = computed<{ value: string; label: string }[]>(() =>
+  dbConfigs.value.map((d) => ({ value: d.id, label: d.name || d.host }))
+)
+
+async function loadDbConfigs() {
+  const projectId = projectStore.currentProject?.id
+  if (!projectId || debugEnvId.value === null) {
+    dbConfigs.value = []
+    return
+  }
   try {
-    const raw = JSON.parse(json)
-    const arr = Array.isArray(raw) ? raw : [raw]
-    return arr
-      .map((d: any, i: number) => ({
-        id: d.id || `db_${i}`,
-        name: d.name || `数据库${i + 1}`,
-        dbType: d.dbType || 'mysql',
-        host: d.host || '',
-        port: d.port || '',
-        dbName: d.dbName || '',
-        username: d.username || '',
-        password: d.password ?? ''
-      }))
-      .filter((d) => d.host)
+    dbConfigs.value = await getEnvDbConfigs(projectId, debugEnvId.value)
   } catch {
-    return []
+    dbConfigs.value = []
   }
 }
 
-/** 调试环境（debugEnvId）下配置的数据库列表，供 SQL 步骤选择 */
-const allEnvDbs = computed<{ value: string; label: string }[]>(() => {
-  const env = envOptions.value.find((e) => e.id === debugEnvId.value)
-  if (!env) return []
-  return parseEnvDbList(env.dbConfig).map((db) => ({
-    value: db.id as string,
-    label: db.name || db.host
-  }))
-})
+/** 切换调试环境时重新加载该环境的数据库下拉 */
+watch(
+  () => debugEnvId.value,
+  () => {
+    loadDbConfigs()
+  }
+)
 
 /** JSON 字符串格式化为缩进展示；非 JSON 原样返回 */
 function formatJson(text: string | null | undefined): string {

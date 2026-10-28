@@ -42,7 +42,7 @@
         </el-table-column>
         <el-table-column label="数据库配置" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">
-            <span>{{ dbSummary(row.dbConfig) }}</span>
+            <span>{{ dbSummaryByEnv(row.id) }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="updateTime" label="更新时间" width="170" />
@@ -144,8 +144,8 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Delete, Edit, Link, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { createEnv, deleteEnv, getEnvList, testDbConnection, updateEnv } from '@/api/env'
-import type { DbConfig, EnvInfo } from '@/api/types'
+import { createEnv, deleteEnv, getEnvDbConfigs, getEnvList, testDbConnection, updateEnv } from '@/api/env'
+import type { DbConfig, DbConfigInfo, EnvInfo } from '@/api/types'
 import { useProjectStore } from '@/stores/project'
 
 interface HeaderRow {
@@ -200,10 +200,32 @@ function headerSummary(json: string | null): string {
   return rows.map((r) => r.key).join('、')
 }
 
-function dbSummary(json: string | null): string {
-  const list = parseDbConfig(json)
-  if (list.length === 0) return '—'
-  return list.map((d) => d.name || d.host || '未命名').join('、')
+/** envId → 数据库配置名称列表（列表页展示用） */
+const dbConfigMap = ref<Record<number, string[]>>({})
+
+function dbSummaryByEnv(envId: number): string {
+  const names = dbConfigMap.value[envId]
+  if (!names || names.length === 0) return '—'
+  return names.join('、')
+}
+
+async function loadDbConfigMap() {
+  const projectId = projectStore.currentProject?.id
+  if (!projectId) {
+    dbConfigMap.value = {}
+    return
+  }
+  try {
+    const list: DbConfigInfo[] = await getEnvDbConfigs(projectId)
+    const map: Record<number, string[]> = {}
+    for (const db of list) {
+      const arr = map[db.envId] || (map[db.envId] = [])
+      arr.push(db.name || db.host || '未命名')
+    }
+    dbConfigMap.value = map
+  } catch {
+    dbConfigMap.value = {}
+  }
 }
 
 async function loadList() {
@@ -247,12 +269,30 @@ function handleOpenCreate() {
   formEl.value?.clearValidate()
 }
 
-function handleOpenEdit(row: EnvInfo) {
+async function handleOpenEdit(row: EnvInfo) {
   editingId.value = row.id
   form.name = row.name
   form.baseUrl = row.baseUrl || ''
   form.headers = parseHeaders(row.headers)
-  form.databases = parseDbConfig(row.dbConfig)
+  form.databases = []
+  const projectId = projectStore.currentProject?.id
+  if (projectId) {
+    try {
+      const list = await getEnvDbConfigs(projectId, row.id)
+      form.databases = list.map((d) => ({
+        id: d.id,
+        name: d.name || '',
+        dbType: d.dbType || 'mysql',
+        host: d.host,
+        port: d.port || '',
+        dbName: d.dbName || '',
+        username: d.username || '',
+        password: d.password || ''
+      }))
+    } catch {
+      form.databases = []
+    }
+  }
   dialogVisible.value = true
   formEl.value?.clearValidate()
 }
@@ -309,13 +349,11 @@ function buildHeadersJson(): string | undefined {
   return Object.keys(obj).length > 0 ? JSON.stringify(obj) : undefined
 }
 
-function buildDbJson(): string | undefined {
-  const valid = form.databases.filter((db) =>
-    [db.host, db.port, db.dbName, db.username, db.password].some((v) => v && String(v).trim())
-  )
-  if (valid.length === 0) return undefined
-  return JSON.stringify(
-    valid.map((db) => ({
+/** 组装提交给后端的环境数据库配置数组（过滤掉完全空白的行） */
+function buildDatabases(): DbConfig[] {
+  return form.databases
+    .filter((db) => [db.host, db.port, db.dbName, db.username, db.password].some((v) => v && String(v).trim()))
+    .map((db) => ({
       id: db.id || genDbId(),
       name: db.name?.trim() || '',
       dbType: db.dbType || 'mysql',
@@ -325,33 +363,11 @@ function buildDbJson(): string | undefined {
       username: String(db.username || '').trim(),
       password: String(db.password ?? '')
     }))
-  )
 }
 
 /** 生成数据库配置唯一标识 */
 function genDbId(): string {
   return 'db_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-}
-
-/** 解析 dbConfig 字符串（兼容旧版单对象格式）为数据库配置数组 */
-function parseDbConfig(json: string | null): DbConfig[] {
-  if (!json) return []
-  try {
-    const raw = JSON.parse(json)
-    const arr = Array.isArray(raw) ? raw : [raw]
-    return arr.map((d: any, i: number) => ({
-      id: d.id || genDbId(),
-      name: d.name || `数据库${i + 1}`,
-      dbType: d.dbType || 'mysql',
-      host: d.host || '',
-      port: d.port || '',
-      dbName: d.dbName || '',
-      username: d.username || '',
-      password: d.password ?? ''
-    }))
-  } catch {
-    return []
-  }
 }
 
 /** 单条数据库配置是否可测试/可保存 */
@@ -384,7 +400,7 @@ async function handleSubmit() {
       name: form.name,
       baseUrl: form.baseUrl || undefined,
       headers: buildHeadersJson(),
-      dbConfig: buildDbJson()
+      databases: buildDatabases()
     }
     if (isEdit.value && editingId.value !== null) {
       await updateEnv({ id: editingId.value, ...payload })
@@ -395,6 +411,7 @@ async function handleSubmit() {
     }
     dialogVisible.value = false
     loadList()
+    loadDbConfigMap()
   } finally {
     submitting.value = false
   }
@@ -413,9 +430,13 @@ async function handleDelete(row: EnvInfo) {
   await deleteEnv(row.id)
   ElMessage.success('环境删除成功')
   loadList()
+  loadDbConfigMap()
 }
 
-onMounted(loadList)
+onMounted(() => {
+  loadList()
+  loadDbConfigMap()
+})
 </script>
 
 <style scoped>

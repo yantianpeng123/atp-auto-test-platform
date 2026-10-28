@@ -1,11 +1,8 @@
 package com.atp.module.execute.core;
 
-import cn.hutool.json.JSONUtil;
 import com.atp.common.exception.BizException;
 import com.atp.common.result.ResultCode;
-import com.atp.module.env.entity.TestEnv;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.atp.module.env.entity.TestEnvDb;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -13,7 +10,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.sql.Connection;
-import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
@@ -23,7 +19,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -31,8 +26,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>关键点：
  * <ul>
- *   <li>连接信息来自环境配置 {@code dbConfig}（JSON 数组，每项一个库），按步骤的 {@code dbConfigId} 定位；</li>
- *   <li><b>绝不复用平台自身的数据源</b>，而是为 SUT 库单独维护 Hikari 连接池（按 envId+dbConfigId 缓存复用）；</li>
+ *   <li>连接信息来自环境数据库配置表 {@code tb_test_env_db}，由调用方按步骤的 {@code dbConfigId} 查出后传入；</li>
+ *   <li><b>绝不复用平台自身的数据源</b>，而是为 SUT 库单独维护 Hikari 连接池（按配置 id 缓存复用）；</li>
  *   <li>SQL 在执行前已由调用方完成 ${var} 变量替换；</li>
  *   <li>安全护栏：禁止一次多语句、禁止 DDL（DROP/ALTER/CREATE/TRUNCATE 等），避免误删表。</li>
  * </ul>
@@ -41,9 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 public class DbExecutorService {
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
-
-    /** 连接池缓存：key = envId + ":" + dbConfigId */
+    /** 连接池缓存：key = 数据库配置 id（tb_test_env_db.id，全局唯一） */
     private final Map<String, HikariDataSource> poolCache = new ConcurrentHashMap<>();
 
     /** 单次查询最多返回行数，避免大结果集撑爆执行明细 */
@@ -52,14 +45,12 @@ public class DbExecutorService {
     /**
      * 执行一条已做过变量替换的 SQL。
      *
-     * @param env        执行环境（从中读取 dbConfig 数组定位目标库）
-     * @param dbConfigId 步骤引用的数据库配置 ID（对应环境 dbConfig 数组中的 id）
+     * @param cfg         目标数据库配置（来自 tb_test_env_db，由调用方按 dbConfigId 查出）
      * @param resolvedSql 已用变量池替换后的 SQL
      */
-    public SqlExecuteResult executeSql(TestEnv env, String dbConfigId, String resolvedSql) {
-        DbConfig cfg = resolveConfig(env, dbConfigId);
+    public SqlExecuteResult executeSql(TestEnvDb cfg, String resolvedSql) {
         guardSql(resolvedSql);
-        HikariDataSource ds = getDataSource(env.getId(), cfg);
+        HikariDataSource ds = getDataSource(cfg);
         try (Connection conn = ds.getConnection();
              PreparedStatement ps = conn.prepareStatement(resolvedSql, Statement.RETURN_GENERATED_KEYS)) {
             boolean isQuery = ps.execute();
@@ -92,45 +83,11 @@ public class DbExecutorService {
         }
     }
 
-    // ==================== 配置解析 ====================
-
-    /** 从环境的 dbConfig（JSON 数组，兼容旧版单对象）中解析出所有库配置 */
-    private List<DbConfig> parseConfigs(String dbConfigJson) {
-        List<DbConfig> list = new ArrayList<>();
-        if (!StringUtils.hasText(dbConfigJson)) {
-            return list;
-        }
-        try {
-            JsonNode root = objectMapper.readTree(dbConfigJson);
-            if (root.isObject()) {
-                list.add(objectMapper.convertValue(root, DbConfig.class));
-            } else if (root.isArray()) {
-                for (JsonNode n : root) {
-                    list.add(objectMapper.convertValue(n, DbConfig.class));
-                }
-            }
-        } catch (Exception e) {
-            throw new BizException(ResultCode.BAD_REQUEST, "环境数据库配置解析失败：" + e.getMessage());
-        }
-        return list;
-    }
-
-    private DbConfig resolveConfig(TestEnv env, String dbConfigId) {
-        if (env == null || !StringUtils.hasText(env.getDbConfig())) {
-            throw new BizException(ResultCode.BAD_REQUEST, "当前环境未配置数据库信息");
-        }
-        return parseConfigs(env.getDbConfig()).stream()
-                .filter(d -> Objects.equals(d.getId(), dbConfigId))
-                .findFirst()
-                .orElseThrow(() -> new BizException(ResultCode.BAD_REQUEST,
-                        "未找到对应的数据库配置（dbConfigId=" + dbConfigId + "），请检查环境配置"));
-    }
-
     // ==================== 连接池 ====================
 
-    /** 按 envId+dbConfigId 复用连接池；同一轮多次 SQL 不重复建连 */
-    private HikariDataSource getDataSource(Long envId, DbConfig cfg) {
-        String key = envId + ":" + cfg.getId();
+    /** 按配置 id 复用连接池；同一轮多次 SQL 不重复建连 */
+    private HikariDataSource getDataSource(TestEnvDb cfg) {
+        String key = cfg.getId();
         return poolCache.computeIfAbsent(key, k -> {
             ensureDriver(cfg.getDbType());
             HikariDataSource ds = new HikariDataSource();
@@ -171,7 +128,7 @@ public class DbExecutorService {
         }
     }
 
-    private String buildJdbcUrl(DbConfig cfg) {
+    private String buildJdbcUrl(TestEnvDb cfg) {
         String host = cfg.getHost();
         String port = StringUtils.hasText(cfg.getPort()) ? cfg.getPort() : defaultPort(cfg.getDbType());
         String db = cfg.getDbName();
@@ -247,19 +204,6 @@ public class DbExecutorService {
     }
 
     // ==================== 模型 ====================
-
-    /** 环境数据库配置（与前端 dbConfig 数组项字段一致） */
-    @lombok.Data
-    public static class DbConfig {
-        public String id;
-        public String name;
-        public String dbType;
-        public String host;
-        public String port;
-        public String dbName;
-        public String username;
-        public String password;
-    }
 
     /** SQL 执行结果：查询返回结果集，更新返回影响行数 + 自增主键 */
     public static class SqlExecuteResult {

@@ -144,7 +144,6 @@ CREATE TABLE `tb_test_env`
     `name`        VARCHAR(50)  NOT NULL COMMENT '环境名称',
     `base_url`    VARCHAR(255) DEFAULT NULL COMMENT '基础域名',
     `headers`     JSON         DEFAULT NULL COMMENT '全局请求头',
-    `db_config`   JSON         DEFAULT NULL COMMENT '数据库配置',
     `create_time` DATETIME     DEFAULT CURRENT_TIMESTAMP,
     `update_time` DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     `deleted`     TINYINT      DEFAULT 0,
@@ -154,6 +153,28 @@ CREATE TABLE `tb_test_env`
     KEY `idx_project` (`project_id`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='测试环境表';
+
+-- 环境数据库配置表（与 tb_test_env 一对多：一个环境可配置多个 SUT 库）
+-- 原先的 tb_test_env.db_config（JSON 列）已废弃，库配置统一落到本表，步骤通过 db_config_id 引用本表 id。
+DROP TABLE IF EXISTS `tb_test_env_db`;
+CREATE TABLE `tb_test_env_db`
+(
+    `id`          VARCHAR(64)  NOT NULL COMMENT '主键ID（前端生成的稳定标识，步骤引用以此为准）',
+    `env_id`      BIGINT       NOT NULL COMMENT '所属环境ID',
+    `name`        VARCHAR(50)  DEFAULT NULL COMMENT '配置名称，如：主库 / 从库',
+    `db_type`     VARCHAR(20)  DEFAULT 'mysql' COMMENT '数据库类型 mysql/oracle/postgresql',
+    `host`        VARCHAR(255) NOT NULL COMMENT '主机地址',
+    `port`        VARCHAR(20)  DEFAULT NULL COMMENT '端口',
+    `db_name`     VARCHAR(255) DEFAULT NULL COMMENT '库名',
+    `username`    VARCHAR(100) DEFAULT NULL COMMENT '用户名',
+    `password`    VARCHAR(255) DEFAULT NULL COMMENT '密码（明文，后续建议加密落库）',
+    `create_time` DATETIME     DEFAULT CURRENT_TIMESTAMP,
+    `update_time` DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted`     TINYINT      DEFAULT 0,
+    PRIMARY KEY (`id`),
+    KEY `idx_env` (`env_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='环境数据库配置表';
 
 -- 接口定义表（第二阶段）
 DROP TABLE IF EXISTS `tb_api_definition`;

@@ -27,9 +27,6 @@ public class EnvVO {
     /** 全局请求头（JSON 字符串），前端按需解析展示 */
     private String headers;
 
-    /** 数据库配置（JSON 字符串） */
-    private String dbConfig;
-
     private LocalDateTime createTime;
 
     private LocalDateTime updateTime;

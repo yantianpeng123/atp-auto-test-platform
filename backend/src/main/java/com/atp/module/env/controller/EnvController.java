@@ -6,6 +6,7 @@ import com.atp.module.env.dto.DbConnectionTestRequest;
 import com.atp.module.env.dto.EnvCreateRequest;
 import com.atp.module.env.dto.EnvUpdateRequest;
 import com.atp.module.env.service.EnvService;
+import com.atp.module.env.vo.DbConfigInfo;
 import com.atp.module.env.vo.EnvVO;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import jakarta.validation.Valid;
@@ -19,6 +20,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 /**
  * 测试环境接口
@@ -72,5 +75,15 @@ public class EnvController {
     public Result<Boolean> testConnection(@Valid @RequestBody DbConnectionTestRequest request) {
         boolean ok = envService.testDbConnection(request);
         return Result.success(ok);
+    }
+
+    /**
+     * 查询数据库配置列表（来自 tb_test_env_db）。
+     * 按项目查询时可用于 SQL 步骤的选库下拉；传 envId 时仅返回该环境的配置（环境编辑回填用）。
+     */
+    @GetMapping("/db-configs")
+    public Result<List<DbConfigInfo>> dbConfigs(@RequestParam Long projectId,
+                                                @RequestParam(required = false) Long envId) {
+        return Result.success(envService.listDbConfigs(projectId, envId));
     }
 }

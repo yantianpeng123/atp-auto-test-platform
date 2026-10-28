@@ -4,6 +4,7 @@
 import request from './request'
 import type {
   DbConfig,
+  DbConfigInfo,
   EnvCreateParams,
   EnvInfo,
   EnvQuery,
@@ -38,5 +39,16 @@ export function deleteEnv(id: number): Promise<null> {
 export function testDbConnection(data: DbConfig): Promise<boolean> {
   return request
     .post<unknown, Result<boolean>>('/env/test-connection', data)
+    .then((res) => res.data)
+}
+
+/**
+ * 查询数据库配置列表（来自 tb_test_env_db）。
+ * - 按项目：供 SQL 步骤选库下拉；
+ * - 传 envId：仅该环境，供环境编辑回填。
+ */
+export function getEnvDbConfigs(projectId: number, envId?: number): Promise<DbConfigInfo[]> {
+  return request
+    .get<unknown, Result<DbConfigInfo[]>>('/env/db-configs', { params: { projectId, envId } })
     .then((res) => res.data)
 }

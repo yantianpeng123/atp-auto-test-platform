@@ -8,6 +8,8 @@ import com.atp.module.env.dto.EnvUpdateRequest;
 import com.atp.module.env.entity.TestEnv;
 import com.atp.module.env.mapper.TestEnvMapper;
 import com.atp.module.env.service.EnvService;
+import com.atp.module.env.service.TestEnvDbService;
+import com.atp.module.env.vo.DbConfigInfo;
 import com.atp.module.env.vo.EnvVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -32,6 +34,8 @@ import java.util.List;
 public class EnvServiceImpl extends ServiceImpl<TestEnvMapper, TestEnv> implements EnvService {
 
     private final ObjectMapper objectMapper;
+
+    private final TestEnvDbService testEnvDbService;
 
     @Override
     public IPage<EnvVO> selectEnvPage(long page, long size, Long projectId, String name) {
@@ -58,8 +62,9 @@ public class EnvServiceImpl extends ServiceImpl<TestEnvMapper, TestEnv> implemen
         env.setName(request.getName().trim());
         env.setBaseUrl(trimToNull(request.getBaseUrl()));
         env.setHeaders(normalizeJson(request.getHeaders(), "全局请求头"));
-        env.setDbConfig(normalizeJson(request.getDbConfig(), "数据库配置"));
         save(env);
+        // 数据库配置落到独立表 tb_test_env_db（先删后插，沿用前端 id 保证步骤引用不断）
+        testEnvDbService.saveForEnv(env.getId(), request.getDatabases());
     }
 
     @Override
@@ -74,8 +79,11 @@ public class EnvServiceImpl extends ServiceImpl<TestEnvMapper, TestEnv> implemen
         env.setName(request.getName().trim());
         env.setBaseUrl(trimToNull(request.getBaseUrl()));
         env.setHeaders(normalizeJson(request.getHeaders(), "全局请求头"));
-        env.setDbConfig(normalizeJson(request.getDbConfig(), "数据库配置"));
         updateById(env);
+        // databases 为 null 表示本次不调整库配置（保留原值）；传空数组则表示清空
+        if (request.getDatabases() != null) {
+            testEnvDbService.saveForEnv(env.getId(), request.getDatabases());
+        }
     }
 
     @Override
@@ -85,6 +93,7 @@ public class EnvServiceImpl extends ServiceImpl<TestEnvMapper, TestEnv> implemen
         if (env == null) {
             throw new BizException(ResultCode.ENV_NOT_FOUND);
         }
+        testEnvDbService.removeByEnvId(id);
         removeById(id);
     }
 
@@ -135,6 +144,11 @@ public class EnvServiceImpl extends ServiceImpl<TestEnvMapper, TestEnv> implemen
         return StringUtils.hasText(value) ? value.trim() : null;
     }
 
+    @Override
+    public List<DbConfigInfo> listDbConfigs(Long projectId, Long envId) {
+        return testEnvDbService.listByProject(projectId, envId);
+    }
+
     private EnvVO toVO(TestEnv env) {
         return EnvVO.builder()
                 .id(env.getId())
@@ -142,7 +156,6 @@ public class EnvServiceImpl extends ServiceImpl<TestEnvMapper, TestEnv> implemen
                 .name(env.getName())
                 .baseUrl(env.getBaseUrl())
                 .headers(env.getHeaders())
-                .dbConfig(env.getDbConfig())
                 .createTime(env.getCreateTime())
                 .updateTime(env.getUpdateTime())
                 .build();

@@ -14,7 +14,9 @@ import com.atp.module.base.mapper.ApiComponentMapper;
 import com.atp.module.base.mapper.DataGeneratorMapper;
 import com.atp.module.base.mapper.ApiDefinitionMapper;
 import com.atp.module.env.entity.TestEnv;
+import com.atp.module.env.entity.TestEnvDb;
 import com.atp.module.env.mapper.TestEnvMapper;
+import com.atp.module.env.service.TestEnvDbService;
 import com.atp.module.execute.core.AssertionEngine;
 import com.atp.module.execute.core.DbExecutorService;
 import com.atp.module.execute.core.HttpExecutor;
@@ -83,6 +85,7 @@ public class ExecuteServiceImpl implements ExecuteService {
     private final CaseStepMapper caseStepMapper;
     private final ApiDefinitionMapper apiDefinitionMapper;
     private final TestEnvMapper testEnvMapper;
+    private final TestEnvDbService testEnvDbService;
     private final HttpExecutor httpExecutor;
     private final AssertionEngine assertionEngine;
     private final DatasetTemplateMapper datasetTemplateMapper;
@@ -247,7 +250,7 @@ public class ExecuteServiceImpl implements ExecuteService {
 
         // 数据库SQL步骤（stepType=4）：不发起 HTTP 请求，直连 SUT 库执行通用 SQL
         if (stepType == 4) {
-            return executeSqlStep(stepVO, env, resolver, variables, builder, start);
+            return executeSqlStep(stepVO, resolver, variables, builder, start);
         }
 
         try {
@@ -380,7 +383,7 @@ public class ExecuteServiceImpl implements ExecuteService {
      * <p>与 HTTP / 生成变量步骤的差异：没有 statusCode / 响应头，报告里用 {@code method=SQL}、
      * {@code url=db://<库名>} 标识；查询结果与影响行数放在 responseBody 便于追溯。
      */
-    private StepExecuteVO executeSqlStep(CaseStepVO stepVO, TestEnv env, VariableResolver resolver,
+    private StepExecuteVO executeSqlStep(CaseStepVO stepVO, VariableResolver resolver,
                                         Variables variables, StepExecuteVO.StepExecuteVOBuilder builder, long start) {
         try {
             String dbConfigId = stepVO.getDbConfigId();
@@ -394,9 +397,17 @@ public class ExecuteServiceImpl implements ExecuteService {
                         .durationMs(System.currentTimeMillis() - start).build();
             }
 
+            // 从 tb_test_env_db 按 dbConfigId 查出目标库配置（id 全局唯一，不再依赖运行时环境）
+            TestEnvDb cfg = testEnvDbService.getById(dbConfigId);
+            if (cfg == null) {
+                return builder.status("ERROR")
+                        .errorMsg("未找到对应的数据库配置（dbConfigId=" + dbConfigId + "），请检查环境配置")
+                        .durationMs(System.currentTimeMillis() - start).build();
+            }
+
             // 变量替换（${var}）→ 实际 SQL
             String sql = resolver.resolve(rawSql);
-            DbExecutorService.SqlExecuteResult result = dbExecutorService.executeSql(env, dbConfigId, sql);
+            DbExecutorService.SqlExecuteResult result = dbExecutorService.executeSql(cfg, sql);
 
             // 写入响应变量（供后续步骤引用）
             if (StringUtils.hasText(stepVO.getResponseVar())) {

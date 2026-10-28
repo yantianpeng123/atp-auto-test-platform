@@ -608,7 +608,7 @@ import {
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { createCase, getCaseDetail, updateCase } from '@/api/case'
 import { getApiList, getModuleOptions, getProjectOptions, getVersionOptions } from '@/api/base'
-import { getEnvList } from '@/api/env'
+import { getEnvDbConfigs, getEnvList } from '@/api/env'
 import { getComponentList } from '@/api/component'
 import { getGeneratorList } from '@/api/generator'
 import { executeCase } from '@/api/execute'
@@ -621,7 +621,7 @@ import type {
   CaseExecuteResult,
   CaseExtensionStep,
   DataGeneratorInfo,
-  DbConfig,
+  DbConfigInfo,
   EnvInfo,
   OptionItem,
   StepExecuteResult,
@@ -1022,37 +1022,25 @@ const extSubmitDisabled = computed(() => {
   return !extForm.componentId
 })
 
-/** 解析环境 dbConfig（兼容旧版单对象），返回数据库配置数组 */
-function parseEnvDbList(json: string | null | undefined): DbConfig[] {
-  if (!json) return []
+/** 项目下所有环境配置的数据库（来自 tb_test_env_db），供 SQL 步骤选择 */
+const dbConfigs = ref<DbConfigInfo[]>([])
+
+const allEnvDbs = computed<{ value: string; label: string }[]>(() =>
+  dbConfigs.value.map((d) => ({ value: d.id, label: `${d.envName} / ${d.name || d.host}` }))
+)
+
+async function loadDbConfigs() {
+  const projectId = projectStore.currentProject?.id
+  if (!projectId) {
+    dbConfigs.value = []
+    return
+  }
   try {
-    const raw = JSON.parse(json)
-    const arr = Array.isArray(raw) ? raw : [raw]
-    return arr.map((d: any, i: number) => ({
-      id: d.id || `db_${i}`,
-      name: d.name || `数据库${i + 1}`,
-      dbType: d.dbType || 'mysql',
-      host: d.host || '',
-      port: d.port || '',
-      dbName: d.dbName || '',
-      username: d.username || '',
-      password: d.password ?? ''
-    }))
+    dbConfigs.value = await getEnvDbConfigs(projectId)
   } catch {
-    return []
+    dbConfigs.value = []
   }
 }
-
-/** 所有环境下配置的数据库（环境名 + 库名），供 SQL 步骤选择 */
-const allEnvDbs = computed<{ value: string; label: string }[]>(() => {
-  const list: { value: string; label: string }[] = []
-  for (const env of envOptions.value) {
-    for (const db of parseEnvDbList(env.dbConfig)) {
-      if (db.id) list.push({ value: db.id, label: `${env.name} / ${db.name || db.host}` })
-    }
-  }
-  return list
-})
 
 function openExtensionDialog(phase: 'pre' | 'post', step?: CaseExtensionStep) {
   extDialogPhase.value = phase
@@ -1589,6 +1577,7 @@ async function handleSubmit() {
 onMounted(async () => {
   await loadAppOptions()
   await loadEnvOptions()
+  await loadDbConfigs()
   await loadComponentOptions()
   await loadGeneratorOptions()
 

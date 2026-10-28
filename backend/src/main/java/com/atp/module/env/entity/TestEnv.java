@@ -29,9 +29,6 @@ public class TestEnv {
     /** 全局请求头（JSON 字符串） */
     private String headers;
 
-    /** 数据库配置（JSON 字符串） */
-    private String dbConfig;
-
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 
