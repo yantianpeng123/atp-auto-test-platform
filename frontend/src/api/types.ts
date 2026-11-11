@@ -929,3 +929,64 @@ export interface DashboardStats {
   /** 通过率（百分比，保留 1 位小数，如 85.7 表示 85.7%） */
   passRate: number
 }
+
+/* ---------------- 统计看板（/board） ---------------- */
+
+/** 看板统一查询条件；项目上下文由请求头 X-Project-Id 注入，不在此传 projectId */
+export interface BoardQuery {
+  /** 时间范围：7d / 30d / 90d */
+  range: string
+  envId?: number
+  /** 分布维度，仅 /distribution 使用 */
+  dim?: 'env' | 'plan' | 'module'
+  limit?: number
+}
+
+/** KPI 概览 */
+export interface DashboardSummary {
+  caseCount: number
+  execCount: number
+  passRate: number
+  failRate: number
+  avgDurationMs: number
+}
+
+/** 按天趋势 */
+export interface DashboardTrend {
+  /** yyyy-MM-dd */
+  date: string
+  execCount: number
+  /** 百分比，1 位小数 */
+  passRate: number
+}
+
+/** 分布项（name/value 直接喂饼图） */
+export interface DashboardDistribution {
+  name: string
+  value: number
+}
+
+/** 失败次数最多的用例 */
+export interface DashboardTopFailed {
+  caseId: number
+  caseName: string
+  failCount: number
+}
+
+/** 最近执行（含 RUNNING） */
+export interface DashboardRecent {
+  executionId: number
+  planId: number | null
+  planName: string | null
+  caseId: number | null
+  caseName: string | null
+  envId: number | null
+  envName: string | null
+  triggerType: string
+  status: string
+  startTime: string
+  durationMs: number
+  totalRounds: number
+  passedRounds: number
+  failedRounds: number
+}

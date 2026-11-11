@@ -67,7 +67,7 @@ public class ProjectAccessInterceptor implements HandlerInterceptor {
             "/api/ci/trigger",         // CI 触发走 X-CI-Token 免 JWT
             "/api/ci/result/",         // CI 轮询结果
             "/api/ci/report/",         // CI JUnit 报告
-            "/api/dashboard/",         // 工作台全局统计（无项目过滤）
+            "/api/dashboard/stats",    // 仅旧工作台全局统计无需项目上下文；看板 5 接口须走 RBAC
             "/api/base/generator/functions",  // 生成器函数清单（静态元数据）
             "/api/base/generator/preview"     // 试生成（不落库）
     );

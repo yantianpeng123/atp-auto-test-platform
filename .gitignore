@@ -12,5 +12,6 @@ frontend/.DS_Store
 # 通用
 .DS_Store
 *.log
+logs/
 .idea/
 .vscode/

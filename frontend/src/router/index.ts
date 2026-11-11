@@ -34,6 +34,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '工作台', icon: 'Odometer' }
       },
       {
+        path: 'board',
+        name: 'Board',
+        component: () => import('@/views/board/index.vue'),
+        meta: { title: '统计看板', icon: 'TrendCharts' }
+      },
+      {
         path: 'base/version',
         name: 'ProjectVersion',
         component: () => import('@/views/base/version/index.vue'),

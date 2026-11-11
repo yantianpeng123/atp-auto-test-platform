@@ -12,6 +12,11 @@
           <span>工作台</span>
         </el-menu-item>
 
+        <el-menu-item index="/board">
+          <el-icon><TrendCharts /></el-icon>
+          <span>统计看板</span>
+        </el-menu-item>
+
         <el-sub-menu index="asset">
           <template #title>
             <el-icon><FolderOpened /></el-icon>
@@ -244,6 +249,7 @@ import {
   Switch,
   SwitchButton,
   Timer,
+  TrendCharts,
   VideoPlay,
   Clock,
   Connection

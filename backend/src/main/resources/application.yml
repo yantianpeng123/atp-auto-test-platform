@@ -62,8 +62,12 @@ atp:
     db-password-key: ${ATP_DB_PASSWORD_KEY:}
 
 logging:
+  # 日志目录：由 logback-spring.xml 的 LOG_PATH 消费；生产建议挂卷并设为绝对路径
+  file:
+    path: ${ATP_LOG_PATH:logs}
   level:
-    com.atp: debug
+    root: info
+    com.atp: ${ATP_LOG_LEVEL:debug}
 management:
   endpoints:
     web:
