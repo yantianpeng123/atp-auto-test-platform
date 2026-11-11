@@ -29,8 +29,9 @@ public interface PlanBatchService {
     void toggleEnabled(Long id, Boolean enabled);
 
     /**
-     * 执行批次：循环/并发调用既有 {@code TestPlanService.executePlan(planId)}，
-     * 落库运行实例与明细，返回实时运行结果。
+     * 触发批次执行：创建运行实例（RUNNING）后立即返回，真正的执行提交到后台线程池推进，
+     * 调用方凭返回的 runId 轮询 {@link #getRun(Long)}。手动 / 定时 / CI 三种入口共用本方法，
+     * 不再有「跑完才返回」的同步通道，避免长批次 HTTP 超时或占住调度线程。
      *
      * @param id          批次ID
      * @param triggerType 触发方式 MANUAL / SCHEDULED / CI
@@ -39,11 +40,14 @@ public interface PlanBatchService {
     PlanBatchRunVO executeBatch(Long id, String triggerType, Long envId);
 
     /**
-     * 异步触发批次执行（供 CI 调用）：创建运行实例后立即返回 runId，执行在后台线程推进。
+     * 异步触发批次执行（供 CI 调用）：与手动触发共用同一套内核，仅返回 runId。
      *
      * @return 运行实例ID（用于轮询）
      */
     Long executeBatchAsync(Long id, String triggerType, Long envId);
+
+    /** 该批次是否仍有运行中的实例（供定时调度防重入） */
+    boolean hasRunningRun(Long batchId);
 
     /** 轮询：获取某次运行的实时状态（按明细实时聚合计数） */
     PlanBatchRunVO getRun(Long runId);

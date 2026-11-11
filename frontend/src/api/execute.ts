@@ -30,7 +30,7 @@ export interface ExecutionReport {
   caseName: string
   envId: number
   envName: string
-  triggerType: 'MANUAL' | 'SCHEDULED' | 'CI'
+  triggerType: 'MANUAL' | 'SCHEDULED' | 'CI' | 'RETRY'
   executorId: number | null
   executorName: string | null
   status: 'RUNNING' | 'SUCCESS' | 'FAILED'
@@ -52,7 +52,7 @@ export interface ExecutionSummary {
   caseName: string
   envId: number
   envName: string
-  triggerType: 'MANUAL' | 'SCHEDULED' | 'CI'
+  triggerType: 'MANUAL' | 'SCHEDULED' | 'CI' | 'RETRY'
   executorName: string | null
   status: 'RUNNING' | 'SUCCESS' | 'FAILED'
   startTime: string
@@ -77,5 +77,26 @@ export function getReportList(params: {
 export function getExecutionReport(executionId: number): Promise<ExecutionReport> {
   return request
     .get<unknown, Result<ExecutionReport>>(`/execute/${executionId}`)
+    .then((res) => res.data)
+}
+
+/** 精确重试模式：重跑全部失败步骤，或只重跑指定轮次里的单个步骤 */
+export type RetryMode = 'FAILED' | 'STEP'
+
+export interface ExecutionRetryRequest {
+  mode: RetryMode
+  /** 轮次（从 1 起），mode=STEP 时必填 */
+  roundIndex?: number
+  /** 步骤下标（从 0 起，对应报告里该轮步骤数组的下标），mode=STEP 时必填 */
+  stepIndex?: number
+}
+
+/**
+ * 精确重试：以某次报告为模板，只对目标步骤真实发请求，其余步骤沿用原结果。
+ * 返回新生成的执行记录 ID，前端据此跳转到新报告。
+ */
+export function retryExecution(executionId: number, data: ExecutionRetryRequest): Promise<number> {
+  return request
+    .post<unknown, Result<number>>(`/execute/${executionId}/retry`, data, { timeout: 120000 })
     .then((res) => res.data)
 }

@@ -18,6 +18,9 @@ public class CaseExecuteVO {
 
     private Long caseId;
 
+    /** 正式执行落库后的执行记录 ID（调试执行 / 组件调试为 null），前端据此跳转新报告 */
+    private Long executionId;
+
     private String caseName;
 
     private Long envId;

@@ -3,6 +3,7 @@ package com.atp.module.execute.controller;
 import com.atp.common.result.Result;
 import com.atp.common.result.PageResult;
 import com.atp.module.execute.dto.CaseExecuteRequest;
+import com.atp.module.execute.dto.ExecutionRetryRequest;
 import com.atp.module.execute.service.ExecuteService;
 import com.atp.module.execute.vo.CaseExecuteVO;
 import com.atp.module.execute.vo.ExecutionReportVO;
@@ -44,6 +45,13 @@ public class ExecuteController {
     @GetMapping("/{executionId}")
     public Result<ExecutionReportVO> getReport(@PathVariable Long executionId) {
         return Result.success(executeService.getExecutionReport(executionId));
+    }
+
+    /** 精确重试：仅重跑失败步骤 / 指定步骤，返回新生成的执行记录 ID */
+    @PostMapping("/{executionId}/retry")
+    public Result<Long> retry(@PathVariable Long executionId,
+                              @Valid @RequestBody ExecutionRetryRequest request) {
+        return Result.success(executeService.retryExecution(executionId, request));
     }
 
     /** 执行记录分页列表（报告中心）：项目隔离 + 用例/计划名关键字 + 状态过滤 */

@@ -389,7 +389,7 @@ CREATE TABLE `tb_execution`
     `case_name`     VARCHAR(200) DEFAULT NULL COMMENT '用例名称快照',
     `env_id`        BIGINT       DEFAULT NULL COMMENT '执行环境ID',
     `env_name`      VARCHAR(50)  DEFAULT NULL COMMENT '执行环境名称快照',
-    `trigger_type`  VARCHAR(20)  DEFAULT 'MANUAL' COMMENT 'MANUAL/SCHEDULED/CI',
+    `trigger_type`  VARCHAR(20)  DEFAULT 'MANUAL' COMMENT 'MANUAL/SCHEDULED/CI/RETRY',
     `executor_id`   BIGINT       DEFAULT NULL COMMENT '执行人ID',
     `status`        VARCHAR(20)  DEFAULT NULL COMMENT 'RUNNING/SUCCESS/FAILED',
     `total_rounds`  INT          DEFAULT 0 COMMENT '总轮次（参数化多轮）',

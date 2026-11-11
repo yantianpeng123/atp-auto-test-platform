@@ -32,6 +32,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 
@@ -63,8 +64,8 @@ public class PlanBatchServiceImpl implements PlanBatchService {
     private final UserMapper userMapper;
     private final ApplicationEventPublisher eventPublisher;
 
-    /** CI / 异步触发专用线程池：提交后立即返回 runId，后台线程继续推进批次执行 */
-    private final ExecutorService ciExecutor = Executors.newFixedThreadPool(5);
+    /** 批次执行线程池：手动 / 定时 / CI 触发均提交到此处，HTTP 立即返回 RUNNING 实例 */
+    private final ExecutorService batchExecutor = Executors.newFixedThreadPool(8);
 
     @Override
     public PageResult<PlanBatchVO> list(Long projectId, String name, Boolean enabled, long page, long size) {
@@ -215,35 +216,61 @@ public class PlanBatchServiceImpl implements PlanBatchService {
             throw new BizException(ResultCode.BATCH_NOT_FOUND);
         }
         PlanBatchRun run = createRun(batch, triggerType, envId);
-        executeCore(batch, run, envId);
+        submitExecution(batch, run, envId);
+        // 立即返回 RUNNING 实例：前端 / 调度器 / CI 凭 runId 轮询 getRun
         return toRunVO(run);
     }
 
-    /**
-     * 异步触发批次执行（供 CI 调用）：先创建运行实例（RUNNING）并立即返回 runId，
-     * 真正的执行提交到后台线程池，避免 CI 调用方 HTTP 超时。
-     */
+    /** 异步触发批次执行（供 CI 调用）：与手动触发共用同一内核，仅返回 runId */
     @Override
     public Long executeBatchAsync(Long id, String triggerType, Long envId) {
-        PlanBatch batch = planBatchMapper.selectById(id);
-        if (batch == null) {
-            throw new BizException(ResultCode.BATCH_NOT_FOUND);
-        }
-        PlanBatchRun run = createRun(batch, triggerType, envId);
-        ciExecutor.submit(() -> {
+        return executeBatch(id, triggerType, envId).getId();
+    }
+
+    /**
+     * 该批次是否仍有运行中的实例。
+     * 只统计近 2 小时内的 RUNNING，避免进程崩溃留下的僵尸记录永久阻塞调度。
+     */
+    @Override
+    public boolean hasRunningRun(Long batchId) {
+        return planBatchRunMapper.selectCount(new QueryWrapper<PlanBatchRun>()
+                .eq("batch_id", batchId)
+                .eq("status", "RUNNING")
+                .ge("start_time", LocalDateTime.now().minusHours(2))) > 0;
+    }
+
+    /**
+     * 把真正的执行提交到后台线程池。
+     * 异步线程继承调用方的登录上下文，保证「执行人」与完成通知里的归属不因换线程丢失。
+     */
+    private void submitExecution(PlanBatch batch, PlanBatchRun run, Long envId) {
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(SecurityContextHolder.getContext().getAuthentication());
+        batchExecutor.submit(() -> {
             try {
+                SecurityContextHolder.setContext(context);
                 executeCore(batch, run, envId);
             } catch (Exception e) {
-                log.error("异步批次执行异常 batchId={} runId={}", id, run.getId(), e);
-                run.setStatus("FAILED");
-                run.setEndTime(LocalDateTime.now());
-                if (run.getDurationMs() == null && run.getStartTime() != null) {
-                    run.setDurationMs(java.time.Duration.between(run.getStartTime(), run.getEndTime()).toMillis());
-                }
-                planBatchRunMapper.updateById(run);
+                log.error("异步批次执行异常 batchId={} runId={}", batch.getId(), run.getId(), e);
+                markRunFailed(run);
+            } finally {
+                SecurityContextHolder.clearContext();
             }
         });
-        return run.getId();
+    }
+
+    /** 后台执行整体异常时把运行实例收敛为 FAILED，避免永远停在 RUNNING */
+    private void markRunFailed(PlanBatchRun run) {
+        try {
+            run.setStatus("FAILED");
+            run.setEndTime(LocalDateTime.now());
+            if (run.getDurationMs() == null && run.getStartTime() != null) {
+                run.setDurationMs(Duration.between(run.getStartTime(), run.getEndTime()).toMillis());
+            }
+            planBatchRunMapper.updateById(run);
+        } catch (Exception e) {
+            log.warn("批次运行状态回写失败 runId={}", run.getId(), e);
+        }
     }
 
     /** 创建运行实例头与明细（QUEUED），返回运行实例 */

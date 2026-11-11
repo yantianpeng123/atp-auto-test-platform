@@ -14,8 +14,8 @@ export interface PlanBrief {
   name: string
   sortOrder: number
 }
-/** 运行触发方式 */
-export type RunTriggerType = 'MANUAL' | 'SCHEDULED'
+/** 运行触发方式（CI 由 /api/ci/trigger 触发，同样写入运行历史） */
+export type RunTriggerType = 'MANUAL' | 'SCHEDULED' | 'CI'
 /** 运行/批次状态 */
 export type RunStatus = 'RUNNING' | 'SUCCESS' | 'PARTIAL_FAILED' | 'FAILED'
 /** 单个计划运行状态 */

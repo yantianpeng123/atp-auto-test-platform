@@ -1,6 +1,7 @@
 package com.atp.module.execute.service;
 
 import com.atp.module.execute.dto.CaseExecuteRequest;
+import com.atp.module.execute.dto.ExecutionRetryRequest;
 import com.atp.module.execute.vo.CaseExecuteVO;
 import com.atp.module.execute.vo.ExecutionReportVO;
 import com.atp.module.execute.vo.ExecutionSummaryVO;
@@ -19,6 +20,15 @@ public interface ExecuteService {
      * @return 执行汇总结果
      */
     CaseExecuteVO executeCase(Long caseId, CaseExecuteRequest request);
+
+    /**
+     * 精确重试：以某次执行报告为模板，仅重跑失败步骤或指定步骤，生成一条新的 RETRY 执行记录。
+     * 未重跑的步骤沿用原报告结果并恢复其变量，不会重复发起请求。
+     *
+     * @param executionId 作为模板的原执行记录 ID
+     * @return 新生成的执行记录 ID（新报告入口）
+     */
+    Long retryExecution(Long executionId, ExecutionRetryRequest request);
 
     /**
      * 查询用例最近一次执行记录（持久化数据）。

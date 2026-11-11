@@ -162,7 +162,7 @@
         <el-table-column label="触发" width="90" align="center">
           <template #default="{ row }">
             <el-tag :type="row.triggerType === 'SCHEDULED' ? 'info' : 'primary'" size="small" effect="plain">
-              {{ row.triggerType === 'SCHEDULED' ? '定时' : '手动' }}
+              {{ triggerText(row.triggerType) }}
             </el-tag>
           </template>
         </el-table-column>
@@ -297,6 +297,9 @@ const progressPercent = computed(() => {
 function runStatusText(s: string): string {
   return s === 'SUCCESS' ? '成功' : s === 'PARTIAL_FAILED' ? '部分失败' : s === 'FAILED' ? '失败' : '进行中'
 }
+function triggerText(t: string): string {
+  return t === 'SCHEDULED' ? '定时' : t === 'CI' ? 'CI' : '手动'
+}
 function runItemStatusText(s: RunItemStatus): string {
   return s === 'SUCCESS'
     ? '成功'
@@ -350,10 +353,17 @@ function startPolling() {
   // 每 3 秒拉取运行实例的最新状态
   pollTimer = setInterval(async () => {
     if (!currentRun.value) return stopPolling()
-    const run = await getBatchRun(currentRun.value.id)
-    currentRun.value = run
-    executing.value = run.status === 'RUNNING'
-    if (run.status !== 'RUNNING') stopPolling()
+    try {
+      const run = await getBatchRun(currentRun.value.id)
+      currentRun.value = run
+      // 同步刷新历史列表里的同一条，否则列表会一直停在触发时的 QUEUED 快照
+      const idx = runHistory.value.findIndex((r) => r.id === run.id)
+      if (idx >= 0) runHistory.value[idx] = run
+      executing.value = run.status === 'RUNNING'
+      if (run.status !== 'RUNNING') stopPolling()
+    } catch {
+      // 单次轮询失败保留定时器，下个周期重试；页面卸载时由 onBeforeUnmount 清理
+    }
   }, 3000)
 }
 function stopPolling() {
@@ -369,9 +379,13 @@ async function handleExecute() {
   const run = await executeBatch(batchId)
   currentRun.value = run
   runHistory.value = [run, ...runHistory.value]
-  executing.value = false
-  // 后端 executeBatch 为同步执行，正常返回即已完成；若返回 RUNNING（如被调度接管）才轮询
-  if (run.status === 'RUNNING') startPolling()
+  // 后端已异步化：立即返回 RUNNING 实例，进度由轮询推进；非 RUNNING 说明是已完成的历史实例
+  if (run.status === 'RUNNING') {
+    executing.value = true
+    startPolling()
+  } else {
+    executing.value = false
+  }
 }
 
 function viewExecution(item: PlanBatchRunItem) {

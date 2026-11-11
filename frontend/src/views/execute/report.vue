@@ -115,7 +115,7 @@
             type="warning"
             size="small"
             class="step-retry"
-            @click.stop="handleRetryStep(step)"
+            @click.stop="handleRetryStep(round, step)"
           >
             重试
           </el-button>
@@ -185,24 +185,25 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, Refresh, RefreshRight } from '@element-plus/icons-vue'
 import JsonTree from '@/components/JsonTree.vue'
-import { executeCase, getExecutionReport } from '@/api/execute'
+import { executeCase, getExecutionReport, retryExecution } from '@/api/execute'
 import type { ExecutionReport } from '@/api/execute'
 import type { RoundExecuteResult, StepExecuteResult } from '@/api/types'
 
 const route = useRoute()
 const router = useRouter()
 
-const executionId = Number(route.params.id)
+/** 用 computed：重试成功后跳转到新报告 ID 时组件会复用，需要重新拉取数据 */
+const executionId = computed(() => Number(route.params.id))
 
-/** 初始空壳，加载完成后被真实（mock）报告覆盖 */
+/** 初始空壳，加载完成后被真实报告覆盖 */
 function emptyReport(): ExecutionReport {
   return {
-    executionId,
+    executionId: executionId.value,
     planId: null,
     planName: null,
     caseId: 0,
@@ -229,10 +230,17 @@ const expandedSteps = ref<Set<string>>(new Set())
 const rerunLoading = ref(false)
 const retryLoading = ref(false)
 
-onMounted(loadReport)
+watch(
+  executionId,
+  () => {
+    expandedSteps.value = new Set()
+    void loadReport()
+  },
+  { immediate: true }
+)
 
 async function loadReport() {
-  report.value = await getExecutionReport(executionId)
+  report.value = await getExecutionReport(executionId.value)
 }
 
 const totalSteps = computed(() =>
@@ -284,7 +292,10 @@ function statusTagType(s: string): 'success' | 'danger' | 'info' {
   return s === 'SUCCESS' ? 'success' : s === 'FAILED' ? 'danger' : 'info'
 }
 function triggerText(t: string): string {
-  return t === 'SCHEDULED' ? '定时' : t === 'MANUAL' ? '手动' : 'CI'
+  if (t === 'SCHEDULED') return '定时'
+  if (t === 'MANUAL') return '手动'
+  if (t === 'RETRY') return '重试'
+  return 'CI'
 }
 function stepStatusText(s: string): string {
   return s === 'PASSED' ? '成功' : s === 'FAILED' ? '失败' : '异常'
@@ -309,38 +320,63 @@ function paramText(p: Record<string, unknown>): string {
     .join('，')
 }
 
-/* ---------------- 执行 / 重试 ---------------- */
-async function runCase() {
-  if (!report.value.caseId) return
-  await executeCase(report.value.caseId, report.value.envId)
+/* ---------------- 执行 / 精确重试 ---------------- */
+/** 重试会生成一条新报告：跳过去后由 watch(executionId) 触发重新加载 */
+function goToReport(id: number) {
+  if (id === executionId.value) {
+    void loadReport()
+  } else {
+    void router.push(`/execution/${id}`)
+  }
 }
+
+/** 重新执行：整用例从头跑一遍（语义就是全量重跑），并跳到新报告 */
 async function handleRerun() {
+  if (!report.value.caseId) return
   rerunLoading.value = true
   try {
-    await runCase()
-    ElMessage.success('已触发重新执行，将在新报告中查看结果')
+    const result = await executeCase(report.value.caseId, report.value.envId)
+    if (result.executionId) {
+      ElMessage.success('已生成新的执行报告')
+      goToReport(result.executionId)
+    } else {
+      ElMessage.success('已触发重新执行')
+    }
   } catch {
     /* 接口层已提示 */
   } finally {
     rerunLoading.value = false
   }
 }
+
+/** 失败重试：只对本次报告里所有未通过的步骤真实发请求 */
 async function handleRetryFailed() {
   retryLoading.value = true
   try {
-    await runCase()
-    ElMessage.success('已触发失败步骤重试（当前为整用例重跑，后续支持精确单步）')
+    const id = await retryExecution(executionId.value, { mode: 'FAILED' })
+    ElMessage.success(`已重跑 ${totalFailed.value} 个失败步骤，生成新报告 #${id}`)
+    goToReport(id)
   } catch {
     /* 接口层已提示 */
   } finally {
     retryLoading.value = false
   }
 }
-async function handleRetryStep(step: StepExecuteResult) {
+
+/** 重试该步骤：只对该轮指定下标的步骤真实发请求 */
+async function handleRetryStep(round: RoundExecuteResult, step: StepExecuteResult) {
+  // 「仅看失败」会过滤步骤列表，下标会错位，用对象引用回原数组取真实 stepIndex
+  const stepIndex = round.steps.indexOf(step)
+  if (stepIndex < 0) return
   retryLoading.value = true
   try {
-    await runCase()
-    ElMessage.success(`已重试步骤「${step.stepName}」（当前为整用例重跑，后续支持精确单步）`)
+    const id = await retryExecution(executionId.value, {
+      mode: 'STEP',
+      roundIndex: round.roundIndex,
+      stepIndex
+    })
+    ElMessage.success(`已重试步骤「${step.stepName}」，生成新报告 #${id}`)
+    goToReport(id)
   } catch {
     /* 接口层已提示 */
   } finally {

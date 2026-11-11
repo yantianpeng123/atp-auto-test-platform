@@ -148,10 +148,15 @@ function statusTagType(s: string): 'success' | 'danger' | 'warning' {
   return s === 'SUCCESS' ? 'success' : s === 'FAILED' ? 'danger' : 'warning'
 }
 function triggerText(t: string): string {
-  return t === 'MANUAL' ? '手动' : t === 'SCHEDULED' ? '定时' : 'CI'
+  if (t === 'MANUAL') return '手动'
+  if (t === 'SCHEDULED') return '定时'
+  if (t === 'RETRY') return '重试'
+  return 'CI'
 }
 function triggerTagType(t: string): 'info' | 'warning' | 'primary' {
-  return t === 'MANUAL' ? 'primary' : t === 'SCHEDULED' ? 'warning' : 'info'
+  if (t === 'MANUAL') return 'primary'
+  if (t === 'SCHEDULED') return 'warning'
+  return 'info'
 }
 function formatDuration(ms: number): string {
   if (!ms) return '—'

@@ -24,6 +24,7 @@ import com.atp.module.execute.core.HttpResponse;
 import com.atp.module.execute.core.VariableResolver;
 import com.atp.module.execute.core.Variables;
 import com.atp.module.execute.dto.CaseExecuteRequest;
+import com.atp.module.execute.dto.ExecutionRetryRequest;
 import com.atp.module.execute.service.ExecuteService;
 import com.atp.module.execute.vo.AssertionResultVO;
 import com.atp.module.execute.vo.CaseExecuteVO;
@@ -69,9 +70,12 @@ import org.springframework.util.StringUtils;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 用例执行服务实现：串行执行用例步骤，支持变量传递、断言校验、参数提取。
@@ -199,10 +203,267 @@ public class ExecuteServiceImpl implements ExecuteService {
         // 调试运行不落库，仅正式「执行」才记录；组合组件调试视为调试，永不落库
         if (!componentDebug && !Boolean.TRUE.equals(request.getDebug())) {
             Long execId = persistExecution(caseId, testCase, env, vo, duration, request.getPlanId());
+            vo.setExecutionId(execId);
             publishNotifyEvents(testCase.getProjectId(), vo, execId, currentUserId());
         }
 
         return vo;
+    }
+
+    // ==================== 精确重试（报告页「失败重试 / 重试该步骤」） ====================
+
+    /**
+     * 以某次执行报告为模板做精确重试：只有命中的步骤会真实发请求，其余步骤沿用原报告结果。
+     *
+     * <p>为什么要恢复变量池：报告明细保存的是「渲染后的请求/响应文本」，并不保存变量池本身。
+     * 若直接只跑目标步骤，后续步骤里的 {@code ${var}} 会因为前序步骤没执行而解析为空。
+     * 因此未重跑的步骤会按其类型，把当初写入变量池的值从历史明细中还原回去
+     * （HTTP 响应对象 / 生成变量值 / SQL 结果），这样变量链与原执行完全一致。
+     *
+     * <p>产物是一条全新的 {@code trigger_type=RETRY} 执行记录，原报告保持只读可追溯。
+     */
+    @Override
+    public Long retryExecution(Long executionId, ExecutionRetryRequest request) {
+        Execution original = executionMapper.selectById(executionId);
+        if (original == null) {
+            throw new BizException(ResultCode.EXECUTION_NOT_FOUND);
+        }
+        String mode = request.getMode() == null ? "" : request.getMode().toUpperCase();
+        if (!"FAILED".equals(mode) && !"STEP".equals(mode)) {
+            throw new BizException(ResultCode.BAD_REQUEST, "重试模式仅支持 FAILED / STEP");
+        }
+        if (original.getCaseId() == null) {
+            throw new BizException(ResultCode.BAD_REQUEST, "该执行记录未关联用例，无法重试");
+        }
+        TestCase testCase = testCaseMapper.selectById(original.getCaseId());
+        if (testCase == null) {
+            throw new BizException(ResultCode.CASE_NOT_FOUND);
+        }
+        TestEnv env = testEnvMapper.selectById(original.getEnvId());
+        if (env == null) {
+            throw new BizException(ResultCode.ENV_NOT_FOUND);
+        }
+
+        // 原报告明细 + 断言，按轮次 / 步骤序号分组
+        List<ExecutionDetail> details = executionDetailMapper.selectList(new QueryWrapper<ExecutionDetail>()
+                .eq("execution_id", executionId)
+                .orderByAsc("round_index")
+                .orderByAsc("step_index"));
+        if (details.isEmpty()) {
+            throw new BizException(ResultCode.BAD_REQUEST, "该报告没有步骤明细，无法重试");
+        }
+        List<ExecutionAssertion> assertions = executionAssertionMapper.selectList(
+                new QueryWrapper<ExecutionAssertion>().eq("execution_id", executionId));
+        Map<Long, List<ExecutionAssertion>> assertByDetail = assertions.stream()
+                .collect(Collectors.groupingBy(ExecutionAssertion::getDetailId));
+
+        Map<Integer, List<ExecutionDetail>> byRound = details.stream()
+                .collect(Collectors.groupingBy(ExecutionDetail::getRoundIndex,
+                        LinkedHashMap::new, Collectors.toList()));
+        byRound.values().forEach(list -> list.sort(
+                Comparator.comparingInt(d -> d.getStepIndex() == null ? 0 : d.getStepIndex())));
+
+        // 用「当前用例定义」重新展开步骤；定义已变更时拒绝精确重试，避免步骤错位导致误发请求
+        List<ResolvedStep> resolved = expandSteps(caseStepMapper.selectStepsByCaseId(original.getCaseId()));
+        List<ExecutionDetail> firstRound = byRound.values().iterator().next();
+        if (resolved.isEmpty() || resolved.size() != firstRound.size()) {
+            throw new BizException(ResultCode.BAD_REQUEST,
+                    "用例步骤已变更，无法精确重试，请使用「重新执行」");
+        }
+        for (int i = 0; i < resolved.size(); i++) {
+            if (!Objects.equals(resolved.get(i).step().getId(), firstRound.get(i).getStepId())) {
+                throw new BizException(ResultCode.BAD_REQUEST,
+                        "用例步骤已变更，无法精确重试，请使用「重新执行」");
+            }
+        }
+
+        // 计算本次真正要重跑的步骤集合
+        Set<String> targets = new HashSet<>();
+        if ("FAILED".equals(mode)) {
+            for (ExecutionDetail d : details) {
+                if (!"PASSED".equals(d.getStatus())) {
+                    targets.add(stepKey(d.getRoundIndex(), d.getStepIndex()));
+                }
+            }
+            if (targets.isEmpty()) {
+                throw new BizException(ResultCode.BAD_REQUEST, "本次执行没有失败步骤，无需重试");
+            }
+        } else {
+            if (request.getRoundIndex() == null || request.getStepIndex() == null) {
+                throw new BizException(ResultCode.BAD_REQUEST, "单步重试必须指定 roundIndex 与 stepIndex");
+            }
+            String key = stepKey(request.getRoundIndex(), request.getStepIndex());
+            boolean exists = details.stream()
+                    .anyMatch(d -> key.equals(stepKey(d.getRoundIndex(), d.getStepIndex())));
+            if (!exists) {
+                throw new BizException(ResultCode.BAD_REQUEST, "指定的步骤不存在于该报告");
+            }
+            targets.add(key);
+        }
+
+        // 参数化数据按轮次还原（历史报告不保存轮次参数，从用例当前数据集重取）
+        List<Map<String, Object>> rows = loadDatasetRows(original.getCaseId());
+        long allStart = System.currentTimeMillis();
+        List<RoundExecuteVO> rounds = new ArrayList<>();
+        int passedRounds = 0;
+        int failedRounds = 0;
+
+        for (Map.Entry<Integer, List<ExecutionDetail>> entry : byRound.entrySet()) {
+            int roundIndex = entry.getKey();
+            List<ExecutionDetail> oldSteps = entry.getValue();
+            Variables variables = new Variables();
+            Map<String, Object> params = new LinkedHashMap<>();
+            int rowIdx = roundIndex - 1;
+            if (rowIdx >= 0 && rowIdx < rows.size()) {
+                params = rows.get(rowIdx);
+                params.forEach(variables::put);
+            }
+            VariableResolver resolver = new VariableResolver(variables);
+
+            long roundStart = System.currentTimeMillis();
+            List<StepExecuteVO> stepResults = new ArrayList<>();
+            int passed = 0;
+            int failed = 0;
+            for (int si = 0; si < resolved.size(); si++) {
+                ResolvedStep rs = resolved.get(si);
+                ExecutionDetail old = si < oldSteps.size() ? oldSteps.get(si) : null;
+                StepExecuteVO stepResult;
+                if (targets.contains(stepKey(roundIndex, si))) {
+                    // 命中：真实执行（HTTP / SQL / 生成变量），结果写进新报告
+                    stepResult = executeStep(rs.step(), env, resolver, variables);
+                    stepResult.setComponentId(rs.ownerComponentId());
+                    stepResult.setParentStepId(rs.parentStepId());
+                    stepResult.setNestLevel(rs.nestLevel());
+                } else {
+                    // 未命中：沿用原报告结果，不重复发请求；同时恢复该步骤曾写入变量池的值
+                    stepResult = old == null
+                            ? StepExecuteVO.builder()
+                                    .stepId(rs.step().getId())
+                                    .stepName(rs.step().getStepName())
+                                    .sortOrder(si)
+                                    .status("ERROR")
+                                    .errorMsg("缺少对应的历史步骤明细")
+                                    .build()
+                            : toStepVO(old, assertByDetail.getOrDefault(old.getId(), List.of()));
+                    if (old != null) {
+                        restoreVariables(rs.step(), old, variables);
+                    }
+                }
+                stepResults.add(stepResult);
+                if ("PASSED".equals(stepResult.getStatus())) {
+                    passed++;
+                } else {
+                    failed++;
+                }
+            }
+            boolean roundPassed = failed == 0;
+            if (roundPassed) {
+                passedRounds++;
+            } else {
+                failedRounds++;
+            }
+            rounds.add(RoundExecuteVO.builder()
+                    .roundIndex(roundIndex)
+                    .params(params)
+                    .passedSteps(passed)
+                    .failedSteps(failed)
+                    .status(roundPassed ? "SUCCESS" : "FAILED")
+                    .durationMs(System.currentTimeMillis() - roundStart)
+                    .steps(stepResults)
+                    .build());
+        }
+
+        long duration = System.currentTimeMillis() - allStart;
+        CaseExecuteVO vo = CaseExecuteVO.builder()
+                .caseId(original.getCaseId())
+                .caseName(testCase.getName())
+                .envId(env.getId())
+                .totalRounds(rounds.size())
+                .passedRounds(passedRounds)
+                .failedRounds(failedRounds)
+                .status(failedRounds == 0 ? "SUCCESS" : "FAILED")
+                .durationMs(duration)
+                .rounds(rounds)
+                .build();
+
+        Long newExecutionId = persistExecution(original.getCaseId(), testCase, env, vo,
+                duration, original.getPlanId(), "RETRY");
+        publishNotifyEvents(testCase.getProjectId(), vo, newExecutionId, currentUserId());
+        return newExecutionId;
+    }
+
+    /** 报告里唯一定位一个步骤的键：轮次#步骤下标 */
+    private String stepKey(Integer roundIndex, Integer stepIndex) {
+        return roundIndex + "#" + stepIndex;
+    }
+
+    /**
+     * 沿用历史步骤时恢复其写入变量池的值，保证后续被重跑步骤的 {@code ${var}} 依赖链不断。
+     * 与 executeStep 中三类步骤写变量的逻辑一一对应。
+     */
+    private void restoreVariables(CaseStepVO step, ExecutionDetail d, Variables variables) {
+        Integer type = step.getStepType() == null ? 1 : step.getStepType();
+        if (type == 3) {
+            if (StringUtils.hasText(step.getVariableName()) && d.getResponseBody() != null) {
+                variables.put(step.getVariableName(), d.getResponseBody());
+            }
+            return;
+        }
+        String var = step.getResponseVar();
+        if (!StringUtils.hasText(var)) {
+            return;
+        }
+        if (type == 1) {
+            Map<String, Object> respData = new LinkedHashMap<>();
+            respData.put("status", d.getStatusCode());
+            respData.put("header", parseObject(d.getResponseHeaders()));
+            respData.put("body", d.getResponseBody());
+            variables.put(var, respData);
+        } else if (type == 4) {
+            JSONObject trace = parseObject(d.getResponseBody());
+            boolean isQuery = trace != null
+                    && Boolean.parseBoolean(String.valueOf(trace.get("query")));
+            Object value;
+            if (isQuery) {
+                value = JSONUtil.toJsonStr(trace.get("rows"));
+            } else {
+                Map<String, Object> affected = new LinkedHashMap<>();
+                affected.put("affectedRows", trace == null ? 0 : trace.get("affectedRows"));
+                affected.put("generatedKeys", trace == null ? List.of() : trace.get("generatedKeys"));
+                value = JSONUtil.toJsonStr(affected);
+            }
+            variables.put(var, value);
+        }
+    }
+
+    /** 把一条历史明细（含断言）还原为步骤结果 VO */
+    private StepExecuteVO toStepVO(ExecutionDetail d, List<ExecutionAssertion> ads) {
+        List<AssertionResultVO> assertResults = (ads == null ? List.of()
+                : ads.stream().map(a -> AssertionResultVO.builder()
+                        .type(a.getType())
+                        .path(a.getPath())
+                        .operator(a.getOperator())
+                        .expected(a.getExpected())
+                        .actual(a.getActual())
+                        .passed(a.getPassed() != null && a.getPassed() == 1)
+                        .message(a.getMessage())
+                        .build()).toList());
+        return StepExecuteVO.builder()
+                .stepId(d.getStepId())
+                .stepName(d.getStepName())
+                .sortOrder(d.getStepIndex())
+                .method(d.getMethod())
+                .url(d.getUrl())
+                .requestHeaders(d.getRequestHeaders())
+                .requestBody(d.getRequestBody())
+                .statusCode(d.getStatusCode())
+                .responseHeaders(d.getResponseHeaders())
+                .responseBody(d.getResponseBody())
+                .status(d.getStatus())
+                .errorMsg(d.getErrorMsg())
+                .durationMs(d.getDurationMs())
+                .assertResults(assertResults)
+                .build();
     }
 
     private List<Map<String, Object>> loadDatasetRows(Long caseId) {
@@ -619,6 +880,13 @@ public class ExecuteServiceImpl implements ExecuteService {
     /** 将一次执行结果落库：头表 + 每轮每步明细 + 每条断言 */
     private Long persistExecution(Long caseId, TestCase testCase, TestEnv env,
                                    CaseExecuteVO vo, long duration, Long planId) {
+        return persistExecution(caseId, testCase, env, vo, duration, planId,
+                planId != null ? "SCHEDULED" : "MANUAL");
+    }
+
+    /** 可指定触发类型的落库重载（精确重试写 RETRY，便于在报告中心区分） */
+    private Long persistExecution(Long caseId, TestCase testCase, TestEnv env,
+                                   CaseExecuteVO vo, long duration, Long planId, String triggerType) {
         LocalDateTime start = LocalDateTime.now();
         Execution exec = new Execution();
         exec.setProjectId(testCase.getProjectId());
@@ -627,7 +895,7 @@ public class ExecuteServiceImpl implements ExecuteService {
         exec.setCaseName(testCase.getName());
         exec.setEnvId(env.getId());
         exec.setEnvName(env.getName());
-        exec.setTriggerType(planId != null ? "SCHEDULED" : "MANUAL");
+        exec.setTriggerType(triggerType);
         exec.setExecutorId(currentUserId());
         exec.setStatus(vo.getStatus());
         exec.setTotalRounds(vo.getTotalRounds());
@@ -908,34 +1176,7 @@ public class ExecuteServiceImpl implements ExecuteService {
         Map<Integer, Long> roundDuration = new HashMap<>();
 
         for (ExecutionDetail d : details) {
-            List<ExecutionAssertion> ads = assertByDetail.get(d.getId());
-            List<AssertionResultVO> assertResults = (ads == null ? List.of()
-                    : ads.stream().map(a -> AssertionResultVO.builder()
-                            .type(a.getType())
-                            .path(a.getPath())
-                            .operator(a.getOperator())
-                            .expected(a.getExpected())
-                            .actual(a.getActual())
-                            .passed(a.getPassed() != null && a.getPassed() == 1)
-                            .message(a.getMessage())
-                            .build()).toList());
-
-            StepExecuteVO step = StepExecuteVO.builder()
-                    .stepId(d.getStepId())
-                    .stepName(d.getStepName())
-                    .sortOrder(d.getStepIndex())
-                    .method(d.getMethod())
-                    .url(d.getUrl())
-                    .requestHeaders(d.getRequestHeaders())
-                    .requestBody(d.getRequestBody())
-                    .statusCode(d.getStatusCode())
-                    .responseHeaders(d.getResponseHeaders())
-                    .responseBody(d.getResponseBody())
-                    .status(d.getStatus())
-                    .errorMsg(d.getErrorMsg())
-                    .durationMs(d.getDurationMs())
-                    .assertResults(assertResults)
-                    .build();
+            StepExecuteVO step = toStepVO(d, assertByDetail.get(d.getId()));
             stepsByRound.computeIfAbsent(d.getRoundIndex(), k -> new ArrayList<>()).add(step);
             if ("PASSED".equals(d.getStatus())) {
                 roundPassed.merge(d.getRoundIndex(), 1, Integer::sum);

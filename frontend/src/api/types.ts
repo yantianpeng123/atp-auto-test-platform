@@ -777,6 +777,8 @@ export interface RoundExecuteResult {
 /** 用例执行汇总结果 */
 export interface CaseExecuteResult {
   caseId: number
+  /** 正式执行落库后的执行记录 ID（调试执行为 null），可用于跳转新报告 */
+  executionId?: number | null
   caseName: string
   envId: number
   totalRounds: number

@@ -369,7 +369,7 @@ async function handleExecute(row: PlanBatchInfo) {
   row._executing = true
   try {
     await executeBatch(row.id)
-    ElMessage.success('已触发执行')
+    ElMessage.success('已触发执行，可在详情页查看实时进度')
     router.push(`/batch/${row.id}`)
   } finally {
     row._executing = false

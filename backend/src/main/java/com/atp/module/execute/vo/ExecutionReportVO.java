@@ -32,7 +32,7 @@ public class ExecutionReportVO {
     private Long envId;
     private String envName;
 
-    /** MANUAL / SCHEDULED / CI */
+    /** MANUAL / SCHEDULED / CI / RETRY */
     private String triggerType;
 
     /** 执行人ID */
