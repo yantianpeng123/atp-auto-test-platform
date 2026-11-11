@@ -313,10 +313,13 @@ export interface DbConfig {
   port: string
   dbName: string
   username: string
+  /** 明文密码。编辑已有配置时为空表示「不修改已保存的密码」 */
   password: string
+  /** 后端是否已保存密码（GET /env/db-configs 返回，前端不接收密码本身） */
+  hasPassword?: boolean
 }
 
-/** 数据库配置出参（GET /env/db-configs，含所属环境名称） */
+/** 数据库配置出参（GET /env/db-configs，含所属环境名称；出于安全不返回密码） */
 export interface DbConfigInfo {
   id: string
   envId: number
@@ -327,7 +330,8 @@ export interface DbConfigInfo {
   port: string | null
   dbName: string | null
   username: string | null
-  password: string | null
+  /** 是否已保存密码；前端编辑时密码留空即沿用原值 */
+  hasPassword: boolean
 }
 
 /**

@@ -35,7 +35,10 @@ export function deleteEnv(id: number): Promise<null> {
   return request.delete<unknown, Result<null>>(`/env/${id}`).then((res) => res.data)
 }
 
-/** 测试数据库连接：返回 true=成功，false=失败 */
+/**
+ * 测试数据库连接：返回 true=成功，false=失败。
+ * 编辑已有配置且未改动密码时，传 id + 空密码，由服务端取回已存密文解密后测试。
+ */
 export function testDbConnection(data: DbConfig): Promise<boolean> {
   return request
     .post<unknown, Result<boolean>>('/env/test-connection', data)

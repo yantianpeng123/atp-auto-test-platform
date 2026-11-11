@@ -2,9 +2,11 @@ package com.atp.module.execute.core;
 
 import com.atp.common.exception.BizException;
 import com.atp.common.result.ResultCode;
+import com.atp.common.util.DbPasswordCrypto;
 import com.atp.module.env.entity.TestEnvDb;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.annotation.PreDestroy;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -34,7 +36,10 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Service
 @Slf4j
+@RequiredArgsConstructor
 public class DbExecutorService {
+
+    private final DbPasswordCrypto dbPasswordCrypto;
 
     /** 连接池缓存：key = 数据库配置 id（tb_test_env_db.id，全局唯一） */
     private final Map<String, HikariDataSource> poolCache = new ConcurrentHashMap<>();
@@ -93,7 +98,8 @@ public class DbExecutorService {
             HikariDataSource ds = new HikariDataSource();
             ds.setJdbcUrl(buildJdbcUrl(cfg));
             ds.setUsername(cfg.getUsername());
-            ds.setPassword(cfg.getPassword());
+            // 库中存的是 AES 密文（存量明文会原样返回，兼容平滑迁移）
+            ds.setPassword(dbPasswordCrypto.decrypt(cfg.getPassword()));
             ds.setDriverClassName(driverClass(cfg.getDbType()));
             ds.setMaximumPoolSize(2);
             ds.setMinimumIdle(0);

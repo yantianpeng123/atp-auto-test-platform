@@ -2,10 +2,12 @@ package com.atp.module.env.service.impl;
 
 import com.atp.common.exception.BizException;
 import com.atp.common.result.ResultCode;
+import com.atp.common.util.DbPasswordCrypto;
 import com.atp.module.env.dto.DbConnectionTestRequest;
 import com.atp.module.env.dto.EnvCreateRequest;
 import com.atp.module.env.dto.EnvUpdateRequest;
 import com.atp.module.env.entity.TestEnv;
+import com.atp.module.env.entity.TestEnvDb;
 import com.atp.module.env.mapper.TestEnvMapper;
 import com.atp.module.env.service.EnvService;
 import com.atp.module.env.service.TestEnvDbService;
@@ -36,6 +38,8 @@ public class EnvServiceImpl extends ServiceImpl<TestEnvMapper, TestEnv> implemen
     private final ObjectMapper objectMapper;
 
     private final TestEnvDbService testEnvDbService;
+
+    private final DbPasswordCrypto dbPasswordCrypto;
 
     @Override
     public IPage<EnvVO> selectEnvPage(long page, long size, Long projectId, String name) {
@@ -99,12 +103,24 @@ public class EnvServiceImpl extends ServiceImpl<TestEnvMapper, TestEnv> implemen
 
     @Override
     public boolean testDbConnection(DbConnectionTestRequest request) {
+        String password = request.getPassword();
+        // 列表接口不返回密码，编辑时前端密码框为空 → 按配置 id 取回已存密文并解密
+        if (!StringUtils.hasText(password) && StringUtils.hasText(request.getId())) {
+            TestEnvDb saved = testEnvDbService.getById(request.getId());
+            if (saved != null) {
+                password = dbPasswordCrypto.decrypt(saved.getPassword());
+            }
+        }
+        if (!StringUtils.hasText(password)) {
+            throw new BizException(ResultCode.BAD_REQUEST, "请填写数据库密码");
+        }
+
         // 仅支持 MySQL；超时 5s，避免测试时长时间阻塞
         String url = String.format(
                 "jdbc:mysql://%s:%d/%s?useSSL=false&serverTimezone=Asia/Shanghai"
                         + "&connectTimeout=5000&socketTimeout=5000&allowPublicKeyRetrieval=true",
                 request.getHost(), request.getPort(), request.getDbName());
-        try (java.sql.Connection conn = DriverManager.getConnection(url, request.getUsername(), request.getPassword())) {
+        try (java.sql.Connection conn = DriverManager.getConnection(url, request.getUsername(), password)) {
             return conn != null && conn.isValid(3);
         } catch (Exception e) {
             log.warn("数据库连接测试失败 host={} port={} db={} : {}",

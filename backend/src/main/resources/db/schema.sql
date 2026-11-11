@@ -167,7 +167,7 @@ CREATE TABLE `tb_test_env_db`
     `port`        VARCHAR(20)  DEFAULT NULL COMMENT '端口',
     `db_name`     VARCHAR(255) DEFAULT NULL COMMENT '库名',
     `username`    VARCHAR(100) DEFAULT NULL COMMENT '用户名',
-    `password`    VARCHAR(255) DEFAULT NULL COMMENT '密码（明文，后续建议加密落库）',
+    `password`    VARCHAR(255) DEFAULT NULL COMMENT '密码（AES-GCM 密文 ENC(v1:...)；兼容存量明文）',
     `create_time` DATETIME     DEFAULT CURRENT_TIMESTAMP,
     `update_time` DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     `deleted`     TINYINT      DEFAULT 0,

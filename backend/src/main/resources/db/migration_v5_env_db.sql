@@ -6,6 +6,12 @@
 --   2) 若运行库此前已在 dev 阶段录入过 db_config 数据，删除列会丢失这些数据；
 --      本平台该能力尚未正式发布，dev 库直接重建即可；如确需保留，请先手动将 JSON 转为 tb_test_env_db 行。
 --   3) 脚本对“列是否已存在”做了守卫，可重复执行不会报错（CREATE TABLE 用 IF NOT EXISTS）。
+--   4) 密码加密（v5 之后）：新增/编辑环境时密码以 AES-GCM 密文 ENC(v1:...) 落库，
+--      列表接口只返回 hasPassword 标记，不返回密码明文或密文。
+--      存量明文密码【无需刷数】：执行引擎解密时对非 ENC(...) 值原样返回，
+--      用户下次保存该环境时自动转为密文。VARCHAR(255) 足够容纳密文，无需改列类型。
+--      生产环境务必通过环境变量 ATP_DB_PASSWORD_KEY 显式配置密钥；
+--      更换密钥前必须先用旧密钥解密存量数据，否则旧密文无法解开。
 -- =============================================
 
 -- 1) 新建环境数据库配置表
@@ -19,7 +25,7 @@ CREATE TABLE IF NOT EXISTS `tb_test_env_db`
     `port`        VARCHAR(20)  DEFAULT NULL COMMENT '端口',
     `db_name`     VARCHAR(255) DEFAULT NULL COMMENT '库名',
     `username`    VARCHAR(100) DEFAULT NULL COMMENT '用户名',
-    `password`    VARCHAR(255) DEFAULT NULL COMMENT '密码（明文，后续建议加密落库）',
+    `password`    VARCHAR(255) DEFAULT NULL COMMENT '密码（AES-GCM 密文 ENC(v1:...)；兼容存量明文）',
     `create_time` DATETIME     DEFAULT CURRENT_TIMESTAMP,
     `update_time` DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     `deleted`     TINYINT      DEFAULT 0,

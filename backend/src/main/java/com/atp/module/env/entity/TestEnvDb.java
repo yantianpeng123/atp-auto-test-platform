@@ -10,7 +10,13 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 环境数据库配置（与 tb_test_env 一对多）
+ * 环境数据库配置（与 tb_test_env 一对多）。
+ *
+ * <p>本表按 id 主键「先物理删除旧行、再插入同 id 新行」做全量替换，以保证用例/组件步骤里
+ * 保存的 {@code dbConfigId} 引用不被破坏。因此实体<b>刻意不声明 deleted 字段</b>：
+ * application.yml 配了全局 {@code logic-delete-field: deleted}，一旦实体存在同名属性，
+ * MyBatis-Plus 会把 remove() 转成 UPDATE deleted=1，随后插入同 id 将触发主键冲突。
+ * 数据库列 deleted 仍保留（默认 0），仅由手写 SQL 的 {@code d.deleted = 0} 使用。
  */
 @Data
 @TableName("tb_test_env_db")
@@ -41,10 +47,4 @@ public class TestEnvDb {
 
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private LocalDateTime updateTime;
-
-    /**
-     * 逻辑删除标记。注意：本表按 id 主键全量替换（先物理删除旧行再插入同 id 新行），
-     * 故不启用 @TableLogic，避免逻辑删除后同 id 再插入触发主键冲突。
-     */
-    private Integer deleted;
 }

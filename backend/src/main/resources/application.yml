@@ -56,6 +56,10 @@ atp:
     token-prefix: "Bearer "
   captcha:
     enabled: false
+  security:
+    # 环境数据库密码的 AES 加密密钥。生产务必通过环境变量 ATP_DB_PASSWORD_KEY 注入，
+    # 且更换密钥前需先用旧密钥解密存量数据（否则旧密文无法解开）。
+    db-password-key: ${ATP_DB_PASSWORD_KEY:}
 
 logging:
   level:

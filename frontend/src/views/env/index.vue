@@ -112,7 +112,12 @@
                 <el-input v-model="db.dbName" placeholder="库名" />
                 <el-input v-model="db.username" placeholder="用户名" />
               </div>
-              <el-input v-model="db.password" placeholder="密码" show-password class="db-pwd" />
+              <el-input
+                v-model="db.password"
+                :placeholder="db.hasPassword ? '已保存密码，留空表示不修改' : '密码'"
+                show-password
+                class="db-pwd"
+              />
               <div class="db-actions">
                 <el-button
                   type="primary"
@@ -287,7 +292,9 @@ async function handleOpenEdit(row: EnvInfo) {
         port: d.port || '',
         dbName: d.dbName || '',
         username: d.username || '',
-        password: d.password || ''
+        // 列表接口不返回密码；留空 + hasPassword 标记表示沿用库中已保存的密码
+        password: '',
+        hasPassword: Boolean(d.hasPassword)
       }))
     } catch {
       form.databases = []
@@ -309,7 +316,7 @@ function handleRemoveHeader(index: number) {
 async function handleTestConnection(db: DbConfig, idx: number) {
   const portStr = String(db.port ?? '').trim()
   if (!dbReady(db)) {
-    ElMessage.warning('请先填写完整的数据库信息（主机、端口、库名、用户名、密码）')
+    ElMessage.warning('请先填写完整的数据库信息（主机、端口、库名、用户名；已有配置可留空密码）')
     return
   }
   if (!/^\d+$/.test(portStr)) {
@@ -320,6 +327,8 @@ async function handleTestConnection(db: DbConfig, idx: number) {
   testingConnectionIdx.value = idx
   try {
     const ok = await testDbConnection({
+      // 编辑已有配置且未改密码时，由服务端按 id 取回已存密码
+      ...(db.hasPassword && db.id ? { id: db.id } : {}),
       host: db.host.trim(),
       port: portStr,
       dbName: db.dbName.trim(),
@@ -370,13 +379,29 @@ function genDbId(): string {
   return 'db_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
 }
 
-/** 单条数据库配置是否可测试/可保存 */
+/** 单条数据库配置是否可测试/可保存；已有配置允许密码留空（沿用已保存值） */
 function dbReady(db: DbConfig): boolean {
-  return !!(db.host?.trim() && String(db.port ?? '').trim() && db.dbName?.trim() && db.username?.trim() && db.password)
+  return !!(
+    db.host?.trim() &&
+    String(db.port ?? '').trim() &&
+    db.dbName?.trim() &&
+    db.username?.trim() &&
+    (db.password?.trim() || db.hasPassword)
+  )
 }
 
 function handleAddDb() {
-  form.databases.push({ id: genDbId(), name: '', dbType: 'mysql', host: '', port: '', dbName: '', username: '', password: '' })
+  form.databases.push({
+    id: genDbId(),
+    name: '',
+    dbType: 'mysql',
+    host: '',
+    port: '',
+    dbName: '',
+    username: '',
+    password: '',
+    hasPassword: false
+  })
 }
 
 function handleRemoveDb(idx: number) {

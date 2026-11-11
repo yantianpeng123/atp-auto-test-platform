@@ -83,29 +83,6 @@ onMounted(async () => {
     // 拉取失败时保持 '--' 占位，不阻断页面其余内容
   }
 })
-
-type StageType = 'primary' | 'success' | 'info' | 'warning' | 'danger'
-
-interface Stage {
-  name: string
-  desc: string
-  period: string
-  type: StageType
-  hollow: boolean
-}
-
-
-
-const apiList = [
-  { method: 'POST', path: '/api/auth/register', desc: '用户注册' },
-  { method: 'POST', path: '/api/auth/login', desc: '用户登录' },
-  { method: 'POST', path: '/api/auth/logout', desc: '退出登录' },
-  { method: 'GET', path: '/api/auth/captcha', desc: '图形验证码' },
-  { method: 'GET', path: '/api/user/info', desc: '当前用户信息' },
-  { method: 'GET', path: '/api/user/check-username', desc: '用户名查重' }
-]
-
-const techStack = ['Vue 3', 'TypeScript', 'Vite', 'Element Plus', 'Pinia', 'Spring Boot 3', 'MyBatis-Plus', 'MySQL', 'Redis', 'JWT']
 </script>
 
 <style scoped>

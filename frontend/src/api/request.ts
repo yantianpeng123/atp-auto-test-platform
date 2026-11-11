@@ -11,11 +11,31 @@ const request = axios.create({
   }
 })
 
-/** 请求拦截器：自动携带令牌 */
+/**
+ * 读取当前选中项目 ID。
+ * 直接读 localStorage 而非 useProjectStore()，避免请求拦截器在 Pinia 安装前被触发。
+ * key 与 stores/project.ts 的 PROJECT_KEY 保持一致。
+ */
+function currentProjectId(): string | null {
+  try {
+    const raw = localStorage.getItem('atp_current_project')
+    if (!raw) return null
+    const project = JSON.parse(raw) as { id?: number }
+    return project?.id != null ? String(project.id) : null
+  } catch {
+    return null
+  }
+}
+
+/** 请求拦截器：自动携带令牌与当前项目上下文（后端按此做项目级 RBAC 校验） */
 request.interceptors.request.use((config) => {
   const token = getToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
+  }
+  const projectId = currentProjectId()
+  if (projectId) {
+    config.headers['X-Project-Id'] = projectId
   }
   return config
 })
