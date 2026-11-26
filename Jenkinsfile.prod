@@ -61,7 +61,10 @@ pipeline {
             [ -n "$JOB" ] || { echo "找不到测试任务的构建记录（atp-test / atp）"; exit 1; }
             echo "$JOB" > source-job.txt
 
-            MANUAL=$(echo "${MANUAL_BUILD}" | tr -d "[:space:]")
+            # 注意：Jenkins 不会把「空字符串参数」注入为环境变量，
+            # 而本脚本开启了 set -u，直接引用未定义变量会让构建失败。
+            # 所有可能为空的参数一律用 ${VAR:-} 取默认空值。
+            MANUAL=$(echo "${MANUAL_BUILD:-}" | tr -d "[:space:]")
 
             if [ -n "$MANUAL" ]; then
               TARGET="$MANUAL"
@@ -179,7 +182,7 @@ pipeline {
             # DEPLOY_MIGRATIONS 里写的是「云端相对路径」（如 db/xxx.sql），
             # 仓库内实际位置在 backend/src/main/resources/ 下，这里做一次映射，
             # 保证 scp 源路径和传给 deploy.sh 的参数各归其位。
-            for m in ${DEPLOY_MIGRATIONS}; do
+            for m in ${DEPLOY_MIGRATIONS:-}; do
               SRC="backend/src/main/resources/$m"
               [ -f "$SRC" ] || SRC="$m"
               [ -f "$SRC" ] || { echo "迁移文件不存在: 云端=$m  本地=$SRC"; exit 1; }
@@ -205,7 +208,7 @@ pipeline {
             else
               ARGS="$ARGS --sha256 ${JAR_SHA}"
             fi
-            ARGS="$ARGS ${DEPLOY_MIGRATIONS}"
+            ARGS="$ARGS ${DEPLOY_MIGRATIONS:-}"
             echo "执行: bash ${APP_DIR}/deploy.sh $ARGS"
             ssh $OPTS ${CLOUD_USER}@${CLOUD_HOST} "bash ${APP_DIR}/deploy.sh $ARGS"
           '''
