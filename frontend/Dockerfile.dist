@@ -1,0 +1,13 @@
+# 用已构建好的 dist 打包前端镜像（不在容器里跑 npm，失败点更少）
+# 构建：docker build -t atp-frontend:<版本> -f frontend/Dockerfile.dist frontend
+FROM nginx:1.27-alpine
+
+RUN rm -f /etc/nginx/conf.d/default.conf
+
+ENV BACKEND_HOST=backend
+ENV BACKEND_PORT=8081
+
+COPY nginx.conf /etc/nginx/templates/default.conf.template
+COPY dist /usr/share/nginx/html
+
+EXPOSE 80

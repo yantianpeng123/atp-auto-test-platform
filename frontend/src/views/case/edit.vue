@@ -265,51 +265,7 @@
               <!-- 断言规则 -->
               <div v-if="showAssertions && activeStep.stepType !== 2" class="step-form-item">
                 <div class="field-label">断言规则</div>
-                <div class="assertion-list">
-                  <div v-for="(a, idx) in activeStep.assertions" :key="idx" class="assertion-row">
-                    <el-select v-model="a.type" class="assertion-type">
-                      <el-option label="状态码" value="status" />
-                      <el-option label="JSONPath" value="jsonPath" />
-                      <el-option label="响应头" value="header" />
-                      <el-option label="响应体包含" value="body" />
-                    </el-select>
-
-                    <el-input
-                      v-if="a.type === 'jsonPath'"
-                      v-model="a.path"
-                      placeholder="JSONPath，如 $.code"
-                      class="assertion-path"
-                    />
-                    <el-input
-                      v-else-if="a.type === 'header'"
-                      v-model="a.path"
-                      placeholder="响应头名，如 Content-Type"
-                      class="assertion-path"
-                    />
-
-                    <el-select
-                      v-if="a.type === 'jsonPath' || a.type === 'header'"
-                      v-model="a.operator"
-                      placeholder="操作符"
-                      class="assertion-operator"
-                    >
-                      <el-option label="等于" value="eq" />
-                      <el-option label="不等于" value="notEq" />
-                      <el-option label="包含" value="contains" />
-                      <el-option label="存在" value="exists" />
-                    </el-select>
-
-                    <el-input
-                      v-if="showExpected(a)"
-                      v-model="a.expected"
-                      :placeholder="assertionExpectedPlaceholder(a)"
-                      class="assertion-expected"
-                    />
-
-                    <el-button link type="danger" :icon="Delete" @click="removeAssertion(idx)" />
-                  </div>
-                  <el-button type="primary" link :icon="Plus" @click="addAssertion">添加断言</el-button>
-                </div>
+                <AssertionEditor v-if="activeStep" v-model="activeStep.assertions" />
               </div>
             </el-card>
 
@@ -583,10 +539,7 @@
                 </div>
               </el-collapse-item>
               <el-collapse-item v-if="step.assertResults && step.assertResults.length" title="断言结果" :name="'assert' + ri + '-' + idx">
-                <div v-for="(a, ai) in step.assertResults" :key="ai" class="debug-assert-row">
-                  <el-tag size="small" :type="a.passed ? 'success' : 'danger'">{{ a.passed ? '通过' : '失败' }}</el-tag>
-                  <span>{{ a.message }}</span>
-                </div>
+                <AssertionResultTable :rows="step.assertResults" compact />
               </el-collapse-item>
             </el-collapse>
           </div>
@@ -614,6 +567,9 @@ import { getGeneratorList } from '@/api/generator'
 import { executeCase } from '@/api/execute'
 import DatasetSelectDialog from '@/views/dataset/components/DatasetSelectDialog.vue'
 import ExtensionTable from '@/views/case/ExtensionTable.vue'
+import AssertionEditor from '@/components/AssertionEditor.vue'
+import AssertionResultTable from '@/components/AssertionResultTable.vue'
+import { parseAssertions, serializeAssertions, validateAssertion } from '@/utils/assertion'
 import type {
   ApiComponentInfo,
   ApiInfo,
@@ -1428,53 +1384,8 @@ function isValidJson(str: string): boolean {
   }
 }
 
-function serializeAssertions(list: AssertionItem[]): string | undefined {
-  const valid = list.filter((a) => a.type)
-  return valid.length > 0 ? JSON.stringify(valid) : undefined
-}
-
-function parseAssertions(json: string | null | undefined): AssertionItem[] {
-  if (!json) return []
-  try {
-    const arr = JSON.parse(json)
-    return Array.isArray(arr) ? arr : []
-  } catch {
-    return []
-  }
-}
-
-function addAssertion() {
-  if (!activeStep.value) return
-  activeStep.value.assertions.push({ type: 'status' })
-}
-
 function toggleAssertions() {
   showAssertions.value = !showAssertions.value
-}
-
-function removeAssertion(index: number) {
-  if (!activeStep.value) return
-  activeStep.value.assertions.splice(index, 1)
-}
-
-function showExpected(a: AssertionItem): boolean {
-  if (a.type === 'jsonPath' || a.type === 'header') {
-    return a.operator !== 'exists'
-  }
-  return true
-}
-
-function assertionExpectedPlaceholder(a: AssertionItem): string {
-  switch (a.type) {
-    case 'status':
-      return '期望状态码，如 200'
-    case 'body':
-      return '期望包含的文本'
-    case 'time':
-      return '最大耗时(ms)，如 2000'
-    default:
-      return '期望值'
-  }
 }
 
 /** 请求覆盖 Tab 当前激活标签 */
@@ -1516,6 +1427,14 @@ async function handleSubmit() {
     if (step.requestParams?.trim() && !isValidJson(step.requestParams)) {
       ElMessage.error(`第 ${i + 1} 步请求参数不是合法的 JSON`)
       return
+    }
+    // 断言配置校验：缺路径/缺期望值/变量名非法等，在保存时就提示，不留到执行期
+    for (let k = 0; k < (step.assertions?.length ?? 0); k++) {
+      const errors = validateAssertion(step.assertions[k], k)
+      if (errors.length > 0) {
+        ElMessage.error(`第 ${i + 1} 步：${errors[0]}`)
+        return
+      }
     }
   }
 

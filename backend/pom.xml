@@ -111,6 +111,13 @@
             <artifactId>json-path</artifactId>
         </dependency>
 
+        <!-- 断言的结果校验（JSON Schema，Draft 7）。锁定 1.0.x，避免把 Jackson 顶到 2.18 -->
+        <dependency>
+            <groupId>com.networknt</groupId>
+            <artifactId>json-schema-validator</artifactId>
+            <version>1.0.87</version>
+        </dependency>
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>

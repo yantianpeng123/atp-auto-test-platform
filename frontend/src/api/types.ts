@@ -617,12 +617,36 @@ export interface GeneratorStepSeed {
   regenEachRun: boolean
 }
 
-/** 断言规则项 */
+/** 断言类型 */
+export type AssertionType = 'status' | 'jsonPath' | 'header' | 'body' | 'time' | 'schema'
+
+/** 取值后的加工方式：先加工再比较，避免把「取长度」这类动作塞进操作符 */
+export type AssertionTransform = 'none' | 'length' | 'index' | 'first'
+
+/** 比较操作符 */
+export type AssertionOperator =
+  | 'eq' | 'notEq' | 'contains' | 'notContains' | 'exists' | 'notExists' | 'notBlank'
+  | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'regex'
+  | 'in' | 'notIn' | 'isNull' | 'isNotNull' | 'valid'
+
+/** 断言规则项（新字段全部可选，老用例无需迁移） */
 export interface AssertionItem {
-  type: 'status' | 'jsonPath' | 'header' | 'body' | 'time'
+  type: AssertionType
   path?: string
-  operator?: 'eq' | 'notEq' | 'contains' | 'exists'
+  transform?: AssertionTransform
+  transformArg?: string
+  operator?: AssertionOperator
   expected?: string
+  expected2?: string
+  valueType?: 'auto' | 'number' | 'string' | 'boolean' | 'json'
+  /** type=schema 时的 JSON Schema 文本 */
+  schema?: string
+  /** 断言通过后把实际值写入变量池的名字 */
+  saveAs?: string
+  /** 报告展示用别名 */
+  label?: string
+  /** 默认 true；false 时后端跳过执行 */
+  enabled?: boolean
 }
 
 /** 用例查询入参 */
@@ -738,6 +762,8 @@ export interface CaseDatasetSaveParams {
 export interface AssertionResultItem {
   type: string
   path: string | null
+  /** 断言别名（后端落库，历史数据可能为 null） */
+  label?: string | null
   operator: string | null
   expected: string | null
   actual: string | null

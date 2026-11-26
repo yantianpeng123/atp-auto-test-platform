@@ -1,0 +1,241 @@
+// 生产发布流水线（云端）
+//
+// 职责：取「测试环境那条流水线已通过」的那一版产物 -> 校验 -> 上传云端 -> 部署 -> 冒烟
+// 关键约束：这里绝不重新构建，产物必须与测试环境跑过的那一份字节一致（SHA256 校验）。
+//
+// 使用方式：新建 Pipeline 任务 atp-prod，Script Path 填 Jenkinsfile.prod。
+//   默认用法：点「Build with Parameters」直接点构建 —— 版本号自动取
+//            测试任务最近一次「构建成功」的那一版，不需要人工记数字。
+//   特殊情况（回滚、重发旧版、手工指定）：填 TEST_BUILD 即可覆盖自动选择。
+//
+// 依赖插件：无（刻意只使用 Jenkins 内置能力）
+
+pipeline {
+  agent any
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '30'))
+    timeout(time: 20, unit: 'MINUTES')
+  }
+
+  parameters {
+    string(
+      name: 'TEST_BUILD',
+      defaultValue: '',
+      description: '留空 = 自动取测试流水线最新一次成功的构建；仅在需要指定旧版本时才填'
+    )
+    string(
+      name: 'DEPLOY_MIGRATIONS',
+      defaultValue: 'db/migration_v6_assertion_extend.sql',
+      description: '要执行的迁移脚本，相对云端 /opt/atp；多个用空格分隔；留空则不跑迁移'
+    )
+    booleanParam(
+      name: 'FRONTEND_ONLY',
+      defaultValue: false,
+      description: '只发布前端（静态文件，秒级，后端不重启）'
+    )
+  }
+
+  environment {
+    CLOUD_HOST   = '8.136.16.122'
+    CLOUD_USER   = 'root'
+    APP_DIR      = '/opt/atp'
+    // VERSION 不在这里定，由「确定发布版本」阶段算出来后写入 env
+    // 转成环境变量供 sh 步骤使用（三引号 shell 块不参与 Groovy 插值）
+    MANUAL_BUILD      = "${params.TEST_BUILD}"
+    FRONTEND_ONLY     = "${params.FRONTEND_ONLY}"
+    DEPLOY_MIGRATIONS = "${params.DEPLOY_MIGRATIONS}"
+  }
+
+  stages {
+
+    stage('确定发布版本') {
+      steps {
+        withCredentials([sshUserPrivateKey(credentialsId: 'atp-cloud-ssh', keyFileVariable: 'SSH_KEY')]) {
+          sh '''
+            set -eu
+            OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=15 -o IdentitiesOnly=yes -i $SSH_KEY"
+
+            # 1. 找测试任务：优先 atp-test，退化到 atp（把现有任务的 Script Path 改掉时用）
+            JOB=""
+            for j in atp-test atp; do
+              if [ -d "$JENKINS_HOME/jobs/$j/builds" ]; then JOB="$j"; break; fi
+            done
+            [ -n "$JOB" ] || { echo "找不到测试任务的构建记录（atp-test / atp）"; exit 1; }
+            echo "$JOB" > source-job.txt
+
+            MANUAL=$(echo "${MANUAL_BUILD}" | tr -d "[:space:]")
+
+            if [ -n "$MANUAL" ]; then
+              TARGET="$MANUAL"
+              echo "使用手工指定的版本：#$TARGET"
+            else
+              # 2. 倒序遍历构建目录，取第一个 result=SUCCESS 的
+              TARGET=""
+              for d in $(ls -1d "$JENKINS_HOME/jobs/$JOB/builds/"*/ 2>/dev/null | sort -rV); do
+                n=$(basename "$d")
+                case "$n" in ''|*[!0-9]*) continue ;; esac
+                if grep -q "<result>SUCCESS</result>" "$d/build.xml" 2>/dev/null; then
+                  TARGET="$n"; break
+                fi
+              done
+              [ -n "$TARGET" ] || { echo "任务 $JOB 没有成功的构建，无法发布"; exit 1; }
+              echo "自动选定 $JOB 最近一次成功的构建：#$TARGET"
+
+              # 打印构建时间与对应提交，让人能核对「是不是我验的那一版」
+              BDIR="$JENKINS_HOME/jobs/$JOB/builds/$TARGET"
+              START=$(sed -n 's/.*<startTime>\([0-9]*\)<\/startTime>.*/\1/p' "$BDIR/build.xml" 2>/dev/null | head -1)
+              if [ -n "$START" ]; then
+                echo "构建时间：$(date -d "@$((START / 1000))" '+%Y-%m-%d %H:%M:%S')"
+              fi
+              if [ -f "$BDIR/archive/checksums.txt" ]; then
+                grep -E '^(commit|build)=' "$BDIR/archive/checksums.txt" || true
+              fi
+
+              # 3. 防降级：不能低于云端正在跑的版本
+              CURRENT=$(ssh $OPTS ${CLOUD_USER}@${CLOUD_HOST} "cat ${APP_DIR}/CURRENT_VERSION 2>/dev/null" || true)
+              CURRENT=$(echo "$CURRENT" | tr -d "[:space:]")
+              if [ -n "$CURRENT" ] && [ "$TARGET" -lt "$CURRENT" ]; then
+                echo "拒绝发布：#$TARGET 低于线上版本 #$CURRENT"
+                echo "若确需降级，请手工填 TEST_BUILD，或直接在云端执行 deploy.sh --rollback"
+                exit 1
+              fi
+              echo "线上当前版本：${CURRENT:-无}"
+            fi
+
+            echo "$TARGET" > version.txt
+            echo "本次发布版本：#$TARGET"
+          '''
+        }
+        script {
+          env.VERSION = readFile('version.txt').trim()
+          env.SOURCE_JOB_RESOLVED = readFile('source-job.txt').trim()
+        }
+      }
+    }
+
+    stage('检出部署脚本') {
+      steps {
+        checkout scm
+      }
+    }
+
+    stage('取测试产物') {
+      steps {
+        // 说明：不用 Copy Artifact 插件（本机 Jenkins 未安装）。
+        // 生产任务与测试任务跑在同一个 Jenkins 内置节点上，
+        // 直接读测试构建的归档目录即可，路径 = $JENKINS_HOME/jobs/<job>/builds/<号>/archive。
+        // 若以后给 Jenkins 加了独立构建节点，必须改用 Copy Artifact 插件。
+        sh '''
+          set -eu
+          JOB="${SOURCE_JOB_RESOLVED}"
+          SRC="$JENKINS_HOME/jobs/$JOB/builds/${VERSION}/archive"
+          [ -d "$SRC" ] || { echo "找不到 $JOB 第 ${VERSION} 次构建的归档：$SRC"; exit 1; }
+          mkdir -p backend/target frontend
+          rm -rf frontend/dist
+          cp -a "$SRC/." .
+          ls -lh backend/target/*.jar
+          du -sh frontend/dist
+          cat checksums.txt
+        '''
+      }
+    }
+
+    stage('校验产物一致性') {
+      steps {
+        script {
+          def checksumLine = readFile('checksums.txt').readLines().find { it.contains('atp-server') }
+          def expected = checksumLine ? checksumLine.trim().split(/\s+/)[0] : ''
+          def actual = sh(
+            script: "sha256sum backend/target/*.jar | awk '{print \$1}'",
+            returnStdout: true
+          ).trim()
+          if (!expected || expected != actual) {
+            error "产物校验失败：期望 ${expected}，实际 ${actual}。归档可能被篡改或复制不完整。"
+          }
+          env.JAR_SHA = actual
+          echo "校验通过，jar sha256 = ${actual}"
+        }
+      }
+    }
+
+    stage('上传产物到云端') {
+      steps {
+        // 说明：不用 SSH Agent 插件（本机 Jenkins 未安装），
+        // 用凭据绑定插件把私钥落到临时文件，再 ssh -i 使用。
+        withCredentials([sshUserPrivateKey(credentialsId: 'atp-cloud-ssh', keyFileVariable: 'SSH_KEY')]) {
+          sh '''
+            set -eu
+            OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=15 -o IdentitiesOnly=yes -i $SSH_KEY"
+            ssh $OPTS ${CLOUD_USER}@${CLOUD_HOST} "mkdir -p ${APP_DIR}/releases/${VERSION}"
+
+            if [ "${FRONTEND_ONLY}" != "true" ]; then
+              scp $OPTS backend/target/*.jar \\
+                ${CLOUD_USER}@${CLOUD_HOST}:${APP_DIR}/releases/${VERSION}/atp-server.jar
+            fi
+
+            tar czf - -C frontend dist | ssh $OPTS ${CLOUD_USER}@${CLOUD_HOST} \\
+              "rm -rf ${APP_DIR}/releases/${VERSION}/frontend-dist ${APP_DIR}/releases/${VERSION}/dist \\
+               && tar xzf - -C ${APP_DIR}/releases/${VERSION} \\
+               && mv ${APP_DIR}/releases/${VERSION}/dist ${APP_DIR}/releases/${VERSION}/frontend-dist"
+
+            for m in ${DEPLOY_MIGRATIONS}; do
+              [ -f "$m" ] || { echo "迁移文件不存在: $m"; exit 1; }
+              scp $OPTS "$m" ${CLOUD_USER}@${CLOUD_HOST}:${APP_DIR}/db/
+            done
+
+            scp $OPTS deploy/deploy.sh ${CLOUD_USER}@${CLOUD_HOST}:${APP_DIR}/deploy.sh
+          '''
+        }
+      }
+    }
+
+    stage('部署到生产') {
+      steps {
+        withCredentials([sshUserPrivateKey(credentialsId: 'atp-cloud-ssh', keyFileVariable: 'SSH_KEY')]) {
+          sh '''
+            set -eu
+            OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=15 -o IdentitiesOnly=yes -i $SSH_KEY"
+            ARGS="--version ${VERSION}"
+            if [ "${FRONTEND_ONLY}" = "true" ]; then
+              ARGS="$ARGS --frontend-only"
+            else
+              ARGS="$ARGS --sha256 ${JAR_SHA}"
+            fi
+            ARGS="$ARGS ${DEPLOY_MIGRATIONS}"
+            echo "执行: bash ${APP_DIR}/deploy.sh $ARGS"
+            ssh $OPTS ${CLOUD_USER}@${CLOUD_HOST} "bash ${APP_DIR}/deploy.sh $ARGS"
+          '''
+        }
+      }
+    }
+
+    stage('生产冒烟') {
+      steps {
+        script {
+          def code1 = sh(script: "curl -s -o /dev/null -w '%{http_code}' --max-time 15 http://${CLOUD_HOST}/", returnStdout: true).trim()
+          def code2 = sh(script: "curl -s -o /dev/null -w '%{http_code}' --max-time 15 http://${CLOUD_HOST}/api/auth/captcha", returnStdout: true).trim()
+          echo "首页 ${code1}  接口 ${code2}"
+          if (code1 != '200' || code2 != '200') {
+            error "生产冒烟失败（首页 ${code1} / 接口 ${code2}）。执行回滚：bash ${APP_DIR}/deploy.sh --version <上一版本> --rollback"
+          }
+        }
+      }
+    }
+  }
+
+  post {
+    success {
+      echo "发布完成：版本 ${env.VERSION} 已上线 http://${CLOUD_HOST}/"
+    }
+    failure {
+      echo '''
+        发布失败。若容器已切到新版本但冒烟不通过，执行回滚（在云端）：
+          bash /opt/atp/deploy.sh --version <上一个版本号> --rollback
+        查看可用版本：ls -1dt /opt/atp/releases/*/ | head
+      '''
+    }
+  }
+}

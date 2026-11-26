@@ -14,13 +14,16 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class AssertionResultVO {
 
-    /** 断言类型：status / jsonPath / header / body */
+    /** 断言类型：status / jsonPath / header / body / time / schema */
     private String type;
 
     /** jsonPath 表达式或响应头名称 */
     private String path;
 
-    /** 比较操作符：eq / notEq / contains / exists */
+    /** 断言别名（报告展示用，空则前端按类型自动拼描述） */
+    private String label;
+
+    /** 比较操作符：eq / notEq / contains / exists / gt / between / regex 等 */
     private String operator;
 
     /** 期望值 */

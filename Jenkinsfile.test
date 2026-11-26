@@ -1,0 +1,189 @@
+// 测试环境流水线（本地）
+//
+// 职责：构建一次 -> 部署到本机测试环境 -> 跑回归 -> 归档产物
+// 归档的产物供 Jenkinsfile.prod 取用，生产环境不再重新构建。
+//
+// 使用方式：把现有 atp 任务的 Script Path 改为 Jenkinsfile.test（或新建任务）。
+
+pipeline {
+  agent any
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '30'))
+    // 首次构建要装前端依赖（实测约 20 分钟，本机网络所致）；
+    // 只要 package-lock.json 不变，Docker 层缓存会命中，之后约 1 分钟。
+    timeout(time: 60, unit: 'MINUTES')
+  }
+
+  environment {
+    ATP_BASE          = 'http://host.docker.internal:9090'
+    PROJECT_ID        = '3'
+    BATCH_ID          = '2'
+    VERSION           = "${env.BUILD_NUMBER}"
+    APP_NAME          = 'atp-app'
+    APP_PORT          = '9090'
+    FRONTEND_APP_NAME = 'atp-frontend'
+    FRONTEND_PORT     = '8080'
+    JAR_NAME          = 'atp-server-1.0.0-SNAPSHOT.jar'
+  }
+
+  stages {
+
+    stage('检出代码') {
+      steps {
+        checkout scm
+        sh 'echo "版本号 ${VERSION}  提交 $(git rev-parse --short HEAD)"'
+      }
+    }
+
+    stage('构建后端') {
+      steps {
+        dir('backend') {
+          sh 'mvn -B -DskipTests clean package'
+          sh "ls -lh target/${JAR_NAME}"
+        }
+      }
+    }
+
+    stage('构建前端') {
+      steps {
+        // 说明：不能用 `docker run -v $PWD:/app node`，Jenkins 的 workspace 在
+        // Docker 命名卷里，宿主机看不到，挂载进去会是空目录。
+        // 改成在镜像里构建，再用 docker cp 把 dist 取回来。
+        sh '''
+          set -eu
+          docker build -q -t atp-fe-build:${VERSION} -f frontend/Dockerfile.build frontend
+          docker rm -f fe-tmp-${VERSION} >/dev/null 2>&1 || true
+          docker create --name fe-tmp-${VERSION} atp-fe-build:${VERSION} >/dev/null
+          rm -rf frontend/dist && mkdir -p frontend/dist
+          docker cp fe-tmp-${VERSION}:/app/dist/. frontend/dist
+          docker rm fe-tmp-${VERSION} >/dev/null
+          docker rmi atp-fe-build:${VERSION} >/dev/null 2>&1 || true
+          test -f frontend/dist/index.html || { echo "前端产物缺失"; exit 1; }
+          du -sh frontend/dist
+        '''
+      }
+    }
+
+    stage('计算校验和并归档') {
+      steps {
+        script {
+          def sha = sh(
+            script: "sha256sum backend/target/${JAR_NAME} | awk '{print \$1}'",
+            returnStdout: true
+          ).trim()
+          def commit = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+          env.JAR_SHA = sha
+          writeFile file: 'checksums.txt', text: "${sha}  ${JAR_NAME}\ncommit=${commit}\nbuild=${VERSION}\n"
+          echo "jar sha256 = ${sha}"
+          archiveArtifacts artifacts: "backend/target/${JAR_NAME}, frontend/dist/**, checksums.txt", fingerprint: true
+        }
+      }
+    }
+
+    stage('构建镜像') {
+      steps {
+        sh """
+          docker build -q -t ${APP_NAME}:${VERSION} -f backend/Dockerfile backend
+          docker build -q -t ${FRONTEND_APP_NAME}:${VERSION} -f frontend/Dockerfile.dist frontend
+        """
+      }
+    }
+
+    stage('部署测试环境') {
+      steps {
+        sh """
+          docker stop ${APP_NAME} || true
+          docker rm   ${APP_NAME} || true
+          docker run -d --name ${APP_NAME} \\
+            --add-host host.docker.internal:host-gateway \\
+            -p ${APP_PORT}:8081 --restart always \\
+            -e SPRING_DATASOURCE_URL="jdbc:mysql://host.docker.internal:3306/atp?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true" \\
+            -e SPRING_DATASOURCE_USERNAME=root \\
+            -e SPRING_DATASOURCE_PASSWORD=root \\
+            -e SPRING_DATA_REDIS_HOST=host.docker.internal \\
+            -e SPRING_DATA_REDIS_PORT=6379 \\
+            -e SPRING_DATA_REDIS_PASSWORD= \\
+            ${APP_NAME}:${VERSION}
+
+          docker stop ${FRONTEND_APP_NAME} || true
+          docker rm   ${FRONTEND_APP_NAME} || true
+          docker run -d --name ${FRONTEND_APP_NAME} \\
+            --add-host host.docker.internal:host-gateway \\
+            -p ${FRONTEND_PORT}:80 --restart always \\
+            -e BACKEND_HOST=host.docker.internal \\
+            -e BACKEND_PORT=${APP_PORT} \\
+            ${FRONTEND_APP_NAME}:${VERSION}
+        """
+      }
+    }
+
+    stage('健康检查') {
+      steps {
+        sh """
+          for i in \$(seq 1 30); do
+            if curl -sf "http://host.docker.internal:${APP_PORT}/api/auth/captcha" >/dev/null; then
+              echo "测试环境就绪"; exit 0
+            fi
+            echo "等待启动... (\$i/30)"; sleep 5
+          done
+          echo "测试环境未就绪"; exit 1
+        """
+      }
+    }
+
+    stage('回归测试') {
+      steps {
+        // 说明：这里用纯 shell 解析 JSON，不依赖 Pipeline Utility Steps 插件
+        //（本机 Jenkins 未安装，装不上时整条流水线会直接失败）
+        withCredentials([string(credentialsId: 'atp-ci-token', variable: 'ATP_TOKEN')]) {
+          sh '''
+            set -u
+            RESP=$(curl -s --max-time 30 -X POST "$ATP_BASE/api/ci/trigger" \
+                     -H "X-CI-Token: $ATP_TOKEN" -H "Content-Type: application/json" \
+                     -d "{\\"projectId\\":$PROJECT_ID,\\"batchId\\":$BATCH_ID}") || true
+            echo "触发响应: $RESP"
+
+            RUN_ID=$(echo "$RESP" | sed -n 's/.*"runId"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p' | head -1)
+            [ -n "$RUN_ID" ] || { echo "触发回归失败：未拿到 runId"; exit 1; }
+            echo "runId=$RUN_ID"
+
+            DEADLINE=$(( $(date +%s) + 1800 ))
+            while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+              sleep 10
+              BODY=$(curl -s --max-time 30 "$ATP_BASE/api/ci/result/$RUN_ID" -H "X-CI-Token: $ATP_TOKEN") || true
+              STATUS=$(echo "$BODY"  | sed -n 's/.*"status"[[:space:]]*:[[:space:]]*"\\([A-Z_]*\\)".*/\\1/p' | head -1)
+              PASSED=$(echo "$BODY"  | sed -n 's/.*"passed"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p' | head -1)
+              FAILED=$(echo "$BODY"  | sed -n 's/.*"failed"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p' | head -1)
+              echo "status=${STATUS:-未知} 通过=${PASSED:-0} 失败=${FAILED:-0}"
+
+              [ -n "$STATUS" ] || continue
+              [ "$STATUS" = "RUNNING" ] || break
+            done
+
+            case "$STATUS" in
+              SUCCESS|PASSED|FINISHED) ;;
+              "") echo "轮询超时，回归未结束"; exit 1 ;;
+              *)  echo "回归未通过：$STATUS（通过 ${PASSED:-0} / 失败 ${FAILED:-0}）"; exit 1 ;;
+            esac
+            if [ "${FAILED:-0}" -gt 0 ]; then
+              echo "存在失败用例：${FAILED}"; exit 1
+            fi
+            echo "回归通过：通过 ${PASSED:-0} 条"
+          '''
+        }
+      }
+    }
+  }
+
+  post {
+    success {
+      echo "测试环境通过，版本 ${env.VERSION}。要发布到生产：新建任务 atp-prod，「Build with Parameters」填 TEST_BUILD=${env.VERSION}"
+    }
+    failure {
+      sh 'docker logs --tail 30 atp-app 2>&1 || true'
+    }
+  }
+}

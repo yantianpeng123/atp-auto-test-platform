@@ -1,0 +1,26 @@
+# 仅用于「在 Jenkins 里构建出 dist」的临时镜像
+#
+# 为什么需要它：Jenkins 跑在容器里，工作目录在 Docker 命名卷内，宿主机看不到，
+# 所以不能写 `docker run -v $PWD:/app node ...`（挂进去是空目录）。
+# docker build 的上下文由客户端打包上传，不受这个限制，因此改用镜像内构建。
+#
+# 用法：
+#   docker build -t atp-fe-build:<版本> -f frontend/Dockerfile.build frontend
+#   docker create --name fe-tmp atp-fe-build:<版本>
+#   docker cp fe-tmp:/app/dist/. frontend/dist
+#   docker rm fe-tmp
+FROM node:22-alpine
+
+WORKDIR /app
+
+RUN npm config set registry https://registry.npmmirror.com
+
+# 先只拷依赖清单，只要 lock 文件不变就能命中缓存，跳过 npm ci
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY . .
+
+RUN npx vite build && test -f dist/index.html
+
+CMD ["sh", "-c", "echo dist is at /app/dist"]

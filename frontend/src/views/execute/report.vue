@@ -159,21 +159,7 @@
             </el-tab-pane>
 
             <el-tab-pane label="断言">
-              <el-table :data="step.assertResults" size="small" border empty-text="无断言">
-                <el-table-column prop="type" label="类型" width="100" />
-                <el-table-column prop="path" label="路径" min-width="120" show-overflow-tooltip />
-                <el-table-column prop="operator" label="运算符" width="90" />
-                <el-table-column prop="expected" label="期望值" min-width="110" show-overflow-tooltip />
-                <el-table-column prop="actual" label="实际值" min-width="110" show-overflow-tooltip />
-                <el-table-column label="结果" width="90" align="center">
-                  <template #default="{ row }">
-                    <el-tag :type="row.passed ? 'success' : 'danger'" size="small">
-                      {{ row.passed ? '通过' : '失败' }}
-                    </el-tag>
-                  </template>
-                </el-table-column>
-                <el-table-column prop="message" label="说明" min-width="160" show-overflow-tooltip />
-              </el-table>
+              <AssertionResultTable :rows="step.assertResults" />
             </el-tab-pane>
           </el-tabs>
         </div>
@@ -190,6 +176,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, Refresh, RefreshRight } from '@element-plus/icons-vue'
 import JsonTree from '@/components/JsonTree.vue'
+import AssertionResultTable from '@/components/AssertionResultTable.vue'
 import { executeCase, getExecutionReport, retryExecution } from '@/api/execute'
 import type { ExecutionReport } from '@/api/execute'
 import type { RoundExecuteResult, StepExecuteResult } from '@/api/types'

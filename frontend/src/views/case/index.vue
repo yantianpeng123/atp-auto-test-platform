@@ -300,28 +300,7 @@
 
               <div v-if="step.assertResults.length" class="detail-block">
                 <div class="detail-label">断言结果明细</div>
-                <table class="assert-table">
-                  <thead>
-                    <tr>
-                      <th>类型</th>
-                      <th>路径</th>
-                      <th>操作符</th>
-                      <th>期望</th>
-                      <th>实际</th>
-                      <th class="col-result">结果</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="(a, i) in step.assertResults" :key="i">
-                      <td>{{ a.type }}</td>
-                      <td>{{ a.path || '-' }}</td>
-                      <td>{{ a.operator }}</td>
-                      <td>{{ a.expected }}</td>
-                      <td>{{ a.actual }}</td>
-                      <td class="col-result" :class="a.passed ? 'ok' : 'bad'">{{ a.passed ? '✓' : '✗' }}</td>
-                    </tr>
-                  </tbody>
-                </table>
+                <AssertionResultTable :rows="step.assertResults" compact />
               </div>
 
               <div v-if="step.errorMsg" class="step-error">{{ step.errorMsg }}</div>
@@ -342,6 +321,7 @@ import { deleteCase, getCaseList, importCaseHar, updateCaseStatus } from '@/api/
 import { getModuleOptions, getProjectOptions, getVersionOptions } from '@/api/base'
 import { executeCase, getExecutionHistory } from '@/api/execute'
 import { getEnvList } from '@/api/env'
+import AssertionResultTable from '@/components/AssertionResultTable.vue'
 import type { CaseExecuteResult, CaseInfo, EnvInfo, OptionItem, StepExecuteResult } from '@/api/types'
 import { useProjectStore } from '@/stores/project'
 

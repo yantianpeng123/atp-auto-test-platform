@@ -256,6 +256,12 @@
                   </el-tab-pane>
                 </el-tabs>
               </div>
+
+              <!-- 断言规则（单接口步骤） -->
+              <div class="step-form-item">
+                <div class="field-label">断言规则</div>
+                <AssertionEditor v-model="activeStep.assertions" />
+              </div>
             </template>
             <el-alert
               v-else-if="activeStep.stepType === 2"
@@ -436,10 +442,7 @@
                 </div>
               </el-collapse-item>
               <el-collapse-item v-if="step.assertResults && step.assertResults.length" title="断言结果" :name="'assert' + ri + '-' + idx">
-                <div v-for="(a, ai) in step.assertResults" :key="ai" class="debug-assert-row">
-                  <el-tag size="small" :type="a.passed ? 'success' : 'danger'">{{ a.passed ? '通过' : '失败' }}</el-tag>
-                  <span>{{ a.message }}</span>
-                </div>
+                <AssertionResultTable :rows="step.assertResults" compact />
               </el-collapse-item>
             </el-collapse>
           </div>
@@ -462,6 +465,13 @@ import {
   updateComponent
 } from '@/api/component'
 import { executeCase } from '@/api/execute'
+import AssertionEditor from '@/components/AssertionEditor.vue'
+import AssertionResultTable from '@/components/AssertionResultTable.vue'
+import {
+  parseAssertions as parseAssertionList,
+  serializeAssertions as serializeAssertionList,
+  validateAssertion
+} from '@/utils/assertion'
 import { useProjectStore } from '@/stores/project'
 import GeneratorFormDialog from '@/views/base/generator/GeneratorFormDialog.vue'
 import GeneratorSelectDialog from '@/views/base/generator/GeneratorSelectDialog.vue'
@@ -995,18 +1005,11 @@ function buildRequestOverride(headers: string, body: string): string {
 }
 
 function serializeAssertions(list: AssertionItem[]): string | undefined {
-  const valid = list.filter((a) => a.type)
-  return valid.length > 0 ? JSON.stringify(valid) : undefined
+  return serializeAssertionList(list)
 }
 
 function parseAssertions(json: string | null | undefined): AssertionItem[] {
-  if (!json) return []
-  try {
-    const arr = JSON.parse(json)
-    return Array.isArray(arr) ? arr : []
-  } catch {
-    return []
-  }
+  return parseAssertionList(json)
 }
 
 /* ============ 保存 / 返回 ============ */
@@ -1034,6 +1037,13 @@ async function handleSave() {
       if (!isValidJson(s.requestBody)) {
         ElMessage.error(`第 ${i + 1} 个步骤的请求参数不是合法 JSON`)
         return
+      }
+      for (let k = 0; k < (s.assertions?.length ?? 0); k++) {
+        const errors = validateAssertion(s.assertions[k], k)
+        if (errors.length > 0) {
+          ElMessage.error(`第 ${i + 1} 个步骤：${errors[0]}`)
+          return
+        }
       }
     }
     if (s.stepType === 2) {

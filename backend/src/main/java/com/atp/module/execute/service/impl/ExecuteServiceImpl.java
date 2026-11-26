@@ -442,6 +442,7 @@ public class ExecuteServiceImpl implements ExecuteService {
                 : ads.stream().map(a -> AssertionResultVO.builder()
                         .type(a.getType())
                         .path(a.getPath())
+                        .label(a.getLabel())
                         .operator(a.getOperator())
                         .expected(a.getExpected())
                         .actual(a.getActual())
@@ -578,7 +579,8 @@ public class ExecuteServiceImpl implements ExecuteService {
 
             // 断言
             List<AssertionResultVO> assertResults = runAssertions(stepVO.getAssertions(),
-                    resp.getStatusCode(), resp.getHeaders(), resp.getBody());
+                    resp.getStatusCode(), resp.getHeaders(), resp.getBody(), resp.getDurationMs(),
+                    resolver, variables);
             builder.assertResults(assertResults);
 
             boolean allPassed = assertResults.stream().allMatch(AssertionResultVO::getPassed);
@@ -746,12 +748,59 @@ public class ExecuteServiceImpl implements ExecuteService {
     // ==================== 断言 / 提取 ====================
 
     private List<AssertionResultVO> runAssertions(String assertionsJson, int statusCode,
-                                                  Map<String, String> respHeaders, String respBody) {
+                                                  Map<String, String> respHeaders, String respBody,
+                                                  long durationMs, VariableResolver resolver,
+                                                  Variables variables) {
         List<AssertionResultVO> results = new ArrayList<>();
+        if (assertionsJson == null || assertionsJson.isBlank()) {
+            return results;
+        }
         for (Map<String, Object> assertion : parseArray(assertionsJson)) {
-            results.add(assertionEngine.evaluate(assertion, statusCode, respHeaders, respBody));
+            // enabled=false 的断言直接跳过：不进结果、不落库
+            if (!isAssertionEnabled(assertion)) {
+                continue;
+            }
+            resolveExpectation(assertion, "expected", resolver);
+            resolveExpectation(assertion, "expected2", resolver);
+
+            AssertionResultVO result = assertionEngine.evaluate(
+                    assertion, statusCode, respHeaders, respBody, durationMs);
+            results.add(result);
+
+            // saveAs：断言通过才写变量池，不通过时变量不存在（避免后续步骤拿到脏值）
+            saveAssertionVariable(assertion, result, variables);
         }
         return results;
+    }
+
+    /** 期望值支持 ${var} 引用 */
+    private void resolveExpectation(Map<String, Object> assertion, String key, VariableResolver resolver) {
+        Object value = assertion.get(key);
+        if (value != null) {
+            assertion.put(key, resolver.resolve(String.valueOf(value)));
+        }
+    }
+
+    private boolean isAssertionEnabled(Map<String, Object> assertion) {
+        Object enabled = assertion.get("enabled");
+        if (enabled == null) {
+            return true;
+        }
+        if (enabled instanceof Boolean b) {
+            return b;
+        }
+        return !"false".equalsIgnoreCase(String.valueOf(enabled));
+    }
+
+    private void saveAssertionVariable(Map<String, Object> assertion, AssertionResultVO result,
+                                       Variables variables) {
+        Object saveAs = assertion.get("saveAs");
+        if (saveAs == null || String.valueOf(saveAs).isBlank()) {
+            return;
+        }
+        if (Boolean.TRUE.equals(result.getPassed())) {
+            variables.put(String.valueOf(saveAs).trim(), result.getActual());
+        }
     }
 
     // ==================== 请求合并 ====================
@@ -950,6 +999,7 @@ public class ExecuteServiceImpl implements ExecuteService {
                         ea.setStepIndex(si);
                         ea.setType(a.getType());
                         ea.setPath(a.getPath());
+                        ea.setLabel(a.getLabel());
                         ea.setOperator(a.getOperator());
                         ea.setExpected(a.getExpected());
                         ea.setActual(a.getActual());

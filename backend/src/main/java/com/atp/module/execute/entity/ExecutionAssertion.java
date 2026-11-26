@@ -33,13 +33,16 @@ public class ExecutionAssertion {
     /** 步骤序号 */
     private Integer stepIndex;
 
-    /** 断言类型 status/jsonPath/header/body */
+    /** 断言类型 status/jsonPath/header/body/time/schema */
     private String type;
 
     /** jsonPath 或响应头名 */
     private String path;
 
-    /** 比较操作符 eq/notEq/contains/exists */
+    /** 断言别名（报告展示用） */
+    private String label;
+
+    /** 比较操作符 eq/notEq/contains/exists/gt/between/regex 等 */
     private String operator;
 
     /** 期望值 */
