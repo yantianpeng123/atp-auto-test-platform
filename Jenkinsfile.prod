@@ -86,7 +86,7 @@ pipeline {
 
               # 打印构建时间与对应提交，让人能核对「是不是我验的那一版」
               BDIR="$JENKINS_HOME/jobs/$JOB/builds/$TARGET"
-              START=$(sed -n 's/.*<startTime>\([0-9]*\)<\/startTime>.*/\1/p' "$BDIR/build.xml" 2>/dev/null | head -1)
+              START=$(grep -o '<startTime>[0-9]*' "$BDIR/build.xml" 2>/dev/null | head -1 | tr -dc '0-9')
               if [ -n "$START" ]; then
                 echo "构建时间：$(date -d "@$((START / 1000))" '+%Y-%m-%d %H:%M:%S')"
               fi
