@@ -181,9 +181,15 @@ pipeline {
                && tar xzf - -C ${APP_DIR}/releases/${VERSION} \\
                && mv ${APP_DIR}/releases/${VERSION}/dist ${APP_DIR}/releases/${VERSION}/frontend-dist"
 
+            # DEPLOY_MIGRATIONS 里写的是「云端相对路径」（如 db/xxx.sql），
+            # 仓库内实际位置在 backend/src/main/resources/ 下，这里做一次映射，
+            # 保证 scp 源路径和传给 deploy.sh 的参数各归其位。
             for m in ${DEPLOY_MIGRATIONS}; do
-              [ -f "$m" ] || { echo "迁移文件不存在: $m"; exit 1; }
-              scp $OPTS "$m" ${CLOUD_USER}@${CLOUD_HOST}:${APP_DIR}/db/
+              SRC="backend/src/main/resources/$m"
+              [ -f "$SRC" ] || SRC="$m"
+              [ -f "$SRC" ] || { echo "迁移文件不存在: 云端=$m  本地=$SRC"; exit 1; }
+              echo "上传迁移: $SRC -> ${APP_DIR}/db/$(basename $m)"
+              scp $OPTS "$SRC" ${CLOUD_USER}@${CLOUD_HOST}:${APP_DIR}/db/
             done
 
             scp $OPTS deploy/deploy.sh ${CLOUD_USER}@${CLOUD_HOST}:${APP_DIR}/deploy.sh

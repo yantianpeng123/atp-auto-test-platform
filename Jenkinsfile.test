@@ -18,6 +18,12 @@ pipeline {
   }
 
   environment {
+    // Maven 装在 JENKINS_HOME 卷内（/var/jenkins_home/tools），不在镜像默认 PATH 里，
+    // 必须显式加入，否则 sh 步骤报 mvn: not found。
+    // 放在卷里而不是容器里，是为了重建 Jenkins 容器后仍然存在。
+    MAVEN_HOME        = '/var/jenkins_home/tools/apache-maven-3.9.9'
+    PATH              = "/var/jenkins_home/tools/apache-maven-3.9.9/bin:${env.PATH}"
+
     ATP_BASE          = 'http://host.docker.internal:9090'
     PROJECT_ID        = '3'
     BATCH_ID          = '2'
