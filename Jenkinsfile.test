@@ -186,7 +186,7 @@ pipeline {
 
   post {
     success {
-      echo "测试环境通过，版本 ${env.VERSION}。要发布到生产：新建任务 atp-prod，「Build with Parameters」填 TEST_BUILD=${env.VERSION}"
+      echo "测试环境通过，版本 ${env.VERSION}"
     }
     failure {
       sh 'docker logs --tail 30 atp-app 2>&1 || true'
