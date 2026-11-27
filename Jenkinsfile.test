@@ -183,6 +183,39 @@ pipeline {
   post {
     success {
       echo "测试环境通过，版本 ${env.VERSION}"
+
+      // 清理旧版本镜像：每个仓库只保留最近 KEEP 个数字 tag。
+      // 放在 success 里：只有构建+部署+回归全绿才清理，失败时旧镜像原样保留，便于回滚和排查。
+      // 本块由 /bin/sh 执行，不要写 bash 专属语法；清理失败不影响构建结果，逐条容错。
+      sh '''
+        KEEP=3
+        # 正在被容器使用的镜像绝不能被删（例如手动回滚到某个老版本并正在运行）
+        IN_USE=" $(docker ps --format "{{.Image}}" | tr "\\n" " ") "
+
+        for repo in atp-app atp-frontend; do
+          # 只取纯数字 tag，按版本号倒序，第 KEEP+1 个起为待清候选
+          OLD=$(docker images --format "{{.Tag}}" "$repo" \
+                | grep -E "^[0-9]+$" | sort -rn | tail -n +$((KEEP + 1)))
+
+          for t in $OLD; do
+            case "$IN_USE" in
+              *" $repo:$t "*) echo "跳过 $repo:$t（正在被容器使用）"; continue ;;
+            esac
+            if docker rmi "$repo:$t" >/dev/null 2>&1; then
+              echo "已清理 $repo:$t"
+            else
+              echo "清理失败（可能仍被其他镜像引用）$repo:$t"
+            fi
+          done
+        done
+
+        # rmi 只删 tag，失去引用的层会变成悬空镜像，这里一并回收。
+        # 注意：不能写成 prune -a，那会删掉仍保留的版本镜像。
+        docker image prune -f || true
+
+        echo "--- 当前保留的 atp 镜像 ---"
+        docker images --format "{{.Repository}}:{{.Tag}}  {{.Size}}" | grep -E "^atp-(app|frontend):" | sort
+      '''
     }
     failure {
       sh 'docker logs --tail 30 atp-app 2>&1 || true'
