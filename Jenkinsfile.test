@@ -1,10 +1,6 @@
 // 测试环境流水线（本地）
-//
 // 职责：构建一次 -> 部署到本机测试环境 -> 跑回归 -> 归档产物
 // 归档的产物供 Jenkinsfile.prod 取用，生产环境不再重新构建。
-//
-// 使用方式：把现有 atp 任务的 Script Path 改为 Jenkinsfile.test（或新建任务）。
-
 pipeline {
   agent any
 
