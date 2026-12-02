@@ -23,8 +23,10 @@ import com.atp.module.execute.core.HttpExecutor;
 import com.atp.module.execute.core.HttpResponse;
 import com.atp.module.execute.core.VariableResolver;
 import com.atp.module.execute.core.Variables;
+import com.atp.module.execute.dto.CaseDraftExecuteRequest;
 import com.atp.module.execute.dto.CaseExecuteRequest;
 import com.atp.module.execute.dto.ExecutionRetryRequest;
+import com.atp.module.execute.service.DebugRunService;
 import com.atp.module.execute.service.ExecuteService;
 import com.atp.module.execute.vo.AssertionResultVO;
 import com.atp.module.execute.vo.CaseExecuteVO;
@@ -39,6 +41,7 @@ import com.atp.module.user.mapper.UserMapper;
 import com.atp.module.testcase.entity.DatasetItem;
 import com.atp.module.testcase.entity.DatasetTemplate;
 import com.atp.module.testcase.entity.TestCase;
+import com.atp.module.testcase.dto.StepDTO;
 import com.atp.module.testcase.mapper.CaseStepMapper;
 import com.atp.module.testcase.mapper.DatasetItemMapper;
 import com.atp.module.testcase.mapper.DatasetTemplateMapper;
@@ -58,6 +61,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -105,6 +109,8 @@ public class ExecuteServiceImpl implements ExecuteService {
 
     private final DbExecutorService dbExecutorService;
 
+    private final DebugRunService debugRunService;
+
     private final ApplicationEventPublisher eventPublisher;
 
     @Override
@@ -135,6 +141,130 @@ public class ExecuteServiceImpl implements ExecuteService {
         int totalRounds = Math.max(1, rows.size());
 
         long caseStart = System.currentTimeMillis();
+        RunOutcome outcome = runRounds(stepVOs, rows, env);
+        long duration = System.currentTimeMillis() - caseStart;
+
+        CaseExecuteVO vo = CaseExecuteVO.builder()
+                .caseId(caseId)
+                .caseName(caseName)
+                .envId(env.getId())
+                .totalRounds(totalRounds)
+                .passedRounds(outcome.passedRounds())
+                .failedRounds(outcome.failedRounds())
+                .status(outcome.failedRounds() == 0 ? "SUCCESS" : "FAILED")
+                .durationMs(duration)
+                .rounds(outcome.rounds())
+                .build();
+
+        // ============ 持久化执行记录（头表 + 每轮每步明细 + 断言） ============
+        // 调试运行不落库，仅正式「执行」才记录；组合组件调试视为调试，永不落库
+        if (!componentDebug && !Boolean.TRUE.equals(request.getDebug())) {
+            Long execId = persistExecution(caseId, testCase, env, vo, duration, request.getPlanId());
+            vo.setExecutionId(execId);
+            publishNotifyEvents(testCase.getProjectId(), vo, execId, currentUserId());
+        }
+
+        return vo;
+    }
+
+    // ==================== 草稿试运行（不写 tb_execution） ====================
+
+    /**
+     * 执行前端当前编辑态的步骤：不读库里的用例定义，未保存的新用例也能调试。
+     *
+     * <p>显式关闭事务（NOT_SUPPORTED）：HTTP 执行可能跑几分钟，挂在事务里会长时间占用连接，
+     * 与类级事务的取舍相反；调试也不需要跨步骤回滚。
+     */
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public CaseExecuteVO executeDraft(CaseDraftExecuteRequest request, Long projectId) {
+        TestEnv env = testEnvMapper.selectById(request.getEnvId());
+        if (env == null) {
+            throw new BizException(ResultCode.ENV_NOT_FOUND);
+        }
+        List<CaseStepVO> stepVOs = toDraftSteps(request.getSteps());
+        if (stepVOs.isEmpty()) {
+            throw new BizException(ResultCode.BAD_REQUEST, "没有可执行的步骤");
+        }
+
+        // 数据集只服务「已保存用例」的多轮参数化；草稿态 caseId 为空 → 单轮
+        List<Map<String, Object>> rows = request.getCaseId() == null
+                ? List.of() : loadDatasetRows(request.getCaseId());
+
+        long start = System.currentTimeMillis();
+        RunOutcome outcome = runRounds(stepVOs, rows, env);
+        long duration = System.currentTimeMillis() - start;
+
+        CaseExecuteVO vo = CaseExecuteVO.builder()
+                .caseId(request.getCaseId())
+                .caseName(request.getCaseName())
+                .envId(env.getId())
+                .totalRounds(outcome.totalRounds())
+                .passedRounds(outcome.passedRounds())
+                .failedRounds(outcome.failedRounds())
+                .status(outcome.failedRounds() == 0 ? "SUCCESS" : "FAILED")
+                .durationMs(duration)
+                .rounds(outcome.rounds())
+                .build();
+
+        // 只落调试表：刻意不调用 persistExecution，因此不产生执行报告、不触发通知、不进 CI 门禁
+        if (!Boolean.FALSE.equals(request.getPersist())) {
+            debugRunService.save(projectId, request, env, vo, stepVOs);
+        }
+        return vo;
+    }
+
+    /** StepDTO → CaseStepVO（草稿步骤没有数据库 id），并按 前置→主→后置 + sortOrder 稳定排序 */
+    private List<CaseStepVO> toDraftSteps(List<StepDTO> dtos) {
+        List<CaseStepVO> list = new ArrayList<>(dtos.size());
+        int index = 0;
+        for (StepDTO d : dtos) {
+            index++;
+            list.add(CaseStepVO.builder()
+                    .apiId(d.getApiId())
+                    .phase(d.getPhase() == null || d.getPhase().isBlank() ? "main" : d.getPhase())
+                    .stepType(d.getStepType() == null ? 1 : d.getStepType())
+                    .componentId(d.getComponentId())
+                    .generatorId(d.getGeneratorId())
+                    .variableName(d.getVariableName())
+                    .regenEachRun(d.getRegenEachRun())
+                    .dbConfigId(d.getDbConfigId())
+                    .sqlText(d.getSqlText())
+                    .sortOrder(d.getSortOrder() == null ? index : d.getSortOrder())
+                    .stepName(d.getStepName())
+                    .requestOverride(d.getRequestOverride())
+                    .assertions(d.getAssertions())
+                    .responseVar(d.getResponseVar())
+                    .isDisabled(d.getIsDisabled() == null ? 0 : d.getIsDisabled())
+                    .promoteGlobal(d.getPromoteGlobal())
+                    .continueOnFail(d.getContinueOnFail())
+                    .description(d.getDescription())
+                    .build());
+        }
+        list.sort(Comparator.comparingInt((CaseStepVO s) -> phaseRank(s.getPhase()))
+                .thenComparingInt(s -> s.getSortOrder() == null ? 0 : s.getSortOrder()));
+        return list;
+    }
+
+    /** phase 排序权重：pre → main → post */
+    private static int phaseRank(String phase) {
+        if ("pre".equals(phase)) {
+            return 0;
+        }
+        if ("post".equals(phase)) {
+            return 2;
+        }
+        return 1;
+    }
+
+    /**
+     * 执行主体：多轮循环 + 每轮重新展开步骤（executeCase 与 executeDraft 共用）。
+     *
+     * <p>抽方法而不是复制：草稿执行与正式执行必须走同一套语义，否则「调试通过、正式执行失败」
+     * 这类问题会变得无法复现。
+     */
+    private RunOutcome runRounds(List<CaseStepVO> stepVOs, List<Map<String, Object>> rows, TestEnv env) {
+        int totalRounds = Math.max(1, rows.size());
         List<RoundExecuteVO> rounds = new ArrayList<>();
         int passedRounds = 0;
         int failedRounds = 0;
@@ -184,30 +314,11 @@ public class ExecuteServiceImpl implements ExecuteService {
                     .steps(stepResults)
                     .build());
         }
+        return new RunOutcome(rounds, passedRounds, failedRounds, totalRounds);
+    }
 
-        long duration = System.currentTimeMillis() - caseStart;
-
-        CaseExecuteVO vo = CaseExecuteVO.builder()
-                .caseId(caseId)
-                .caseName(caseName)
-                .envId(env.getId())
-                .totalRounds(totalRounds)
-                .passedRounds(passedRounds)
-                .failedRounds(failedRounds)
-                .status(failedRounds == 0 ? "SUCCESS" : "FAILED")
-                .durationMs(duration)
-                .rounds(rounds)
-                .build();
-
-        // ============ 持久化执行记录（头表 + 每轮每步明细 + 断言） ============
-        // 调试运行不落库，仅正式「执行」才记录；组合组件调试视为调试，永不落库
-        if (!componentDebug && !Boolean.TRUE.equals(request.getDebug())) {
-            Long execId = persistExecution(caseId, testCase, env, vo, duration, request.getPlanId());
-            vo.setExecutionId(execId);
-            publishNotifyEvents(testCase.getProjectId(), vo, execId, currentUserId());
-        }
-
-        return vo;
+    /** 一轮或多轮执行的汇总产物 */
+    private record RunOutcome(List<RoundExecuteVO> rounds, int passedRounds, int failedRounds, int totalRounds) {
     }
 
     // ==================== 精确重试（报告页「失败重试 / 重试该步骤」） ====================
