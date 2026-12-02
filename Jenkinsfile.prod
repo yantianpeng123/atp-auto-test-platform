@@ -23,7 +23,7 @@ pipeline {
     )
     string(
       name: 'DEPLOY_MIGRATIONS',
-      defaultValue: 'db/migration_v6_assertion_extend.sql',
+      defaultValue: 'db/migration_v6_assertion_extend.sql db/migration_v7_debug_run.sql',
       description: '要执行的迁移脚本，相对云端 /opt/atp；多个用空格分隔；留空则不跑迁移'
     )
     booleanParam(

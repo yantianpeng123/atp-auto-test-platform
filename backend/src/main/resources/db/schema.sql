@@ -668,3 +668,35 @@ CREATE TABLE `tb_ci_config`
     KEY `idx_project` (`project_id`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='CI 集成配置表';
+
+-- =============================================
+-- 调试运行记录（草稿试运行留痕）
+-- 与 tb_execution 完全隔离：不参与报告中心 / 看板 / 计划批次 / CI / 通知
+-- =============================================
+DROP TABLE IF EXISTS `tb_debug_run`;
+CREATE TABLE `tb_debug_run`
+(
+    `id`           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+    `project_id`   BIGINT       NOT NULL COMMENT '项目ID',
+    `case_id`      BIGINT       DEFAULT NULL COMMENT '用例ID（未保存的草稿为NULL）',
+    `case_name`    VARCHAR(200) DEFAULT NULL COMMENT '用例名称快照',
+    `env_id`       BIGINT       DEFAULT NULL COMMENT '执行环境ID',
+    `env_name`     VARCHAR(50)  DEFAULT NULL COMMENT '执行环境名称快照',
+    `user_id`      BIGINT       DEFAULT NULL COMMENT '调试人ID',
+    `status`       VARCHAR(20)  DEFAULT NULL COMMENT 'SUCCESS/FAILED',
+    `total_rounds` INT          DEFAULT 1 COMMENT '总轮次',
+    `total_steps`  INT          DEFAULT 0 COMMENT '总步骤数',
+    `passed_steps` INT          DEFAULT 0 COMMENT '通过步骤数',
+    `failed_steps` INT          DEFAULT 0 COMMENT '失败步骤数',
+    `duration_ms`  BIGINT       DEFAULT 0 COMMENT '耗时毫秒',
+    `draft_hash`   CHAR(64)     DEFAULT NULL COMMENT '步骤定义SHA-256（判断是否为同一版草稿）',
+    `draft_json`   LONGTEXT COMMENT '步骤定义快照（JSON）',
+    `result_json`  LONGTEXT COMMENT '执行结果快照（JSON，响应体已截断）',
+    `create_time`  DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `update_time`  DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    `deleted`      TINYINT      DEFAULT 0 COMMENT '逻辑删除 0-有效 1-删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_project_time` (`project_id`, `create_time`),
+    KEY `idx_case_time` (`case_id`, `create_time`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='调试运行记录表（与执行报告隔离）';

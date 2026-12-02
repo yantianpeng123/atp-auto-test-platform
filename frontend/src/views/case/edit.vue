@@ -102,6 +102,7 @@
                   >
                     调试运行
                   </el-button>
+                  <el-button size="small" text @click="openDebugHistory">历史</el-button>
                 </div>
               </div>
             </template>
@@ -486,65 +487,97 @@
       :case-name="form.caseName || undefined"
     />
 
-    <!-- 调试结果抽屉 -->
+    <!-- 调试结果抽屉：本次结果复用报告渲染；历史调试来自 tb_debug_run（不混入执行报告） -->
     <el-drawer v-model="debugVisible" title="调试结果" size="60%">
-      <div v-if="debugResult" class="debug-result">
-        <div class="debug-summary">
-          <el-tag :type="debugResult.status === 'SUCCESS' ? 'success' : 'danger'" size="large">
-            {{ debugResult.status === 'SUCCESS' ? '执行成功' : '执行失败' }}
-          </el-tag>
-          <span class="debug-meta">
-            共 {{ debugResult.totalRounds }} 轮 · 通过 {{ debugResult.passedRounds }} · 失败
-            {{ debugResult.failedRounds }} · 耗时 {{ debugResult.durationMs }}ms
-          </span>
-        </div>
+      <el-tabs v-model="debugTab" @tab-change="onDebugTabChange">
+        <el-tab-pane label="本次结果" name="result">
+            <div v-if="debugResult" class="debug-result">
+              <div class="debug-summary">
+                <el-tag :type="debugResult.status === 'SUCCESS' ? 'success' : 'danger'" size="large">
+                  {{ debugResult.status === 'SUCCESS' ? '执行成功' : '执行失败' }}
+                </el-tag>
+                <span class="debug-meta">
+                  共 {{ debugResult.totalRounds }} 轮 · 通过 {{ debugResult.passedRounds }} · 失败
+                  {{ debugResult.failedRounds }} · 耗时 {{ debugResult.durationMs }}ms
+                </span>
+              </div>
 
-        <div v-for="(round, ri) in debugResult.rounds" :key="round.roundIndex ?? ri" class="debug-round">
-          <div class="debug-round-header">
-            <el-tag size="small" :type="round.status === 'SUCCESS' ? 'success' : 'danger'">
-              第 {{ round.roundIndex }} 轮
-            </el-tag>
-            <span class="debug-step-time">{{ round.durationMs }}ms</span>
-          </div>
-          <pre v-if="round.params && Object.keys(round.params).length" class="debug-pre debug-round-params">{{ formatJson(JSON.stringify(round.params)) }}</pre>
+              <div v-for="(round, ri) in debugResult.rounds" :key="round.roundIndex ?? ri" class="debug-round">
+                <div class="debug-round-header">
+                  <el-tag size="small" :type="round.status === 'SUCCESS' ? 'success' : 'danger'">
+                    第 {{ round.roundIndex }} 轮
+                  </el-tag>
+                  <span class="debug-step-time">{{ round.durationMs }}ms</span>
+                </div>
+                <pre v-if="round.params && Object.keys(round.params).length" class="debug-pre debug-round-params">{{ formatJson(JSON.stringify(round.params)) }}</pre>
 
-          <div v-for="(step, idx) in round.steps" :key="step.stepId ?? idx" class="debug-step">
-            <div class="debug-step-header">
-              <el-tag size="small" :type="stepStatusType(step.status)">{{ step.status }}</el-tag>
-              <span class="debug-step-title">{{ idx + 1 }}. {{ step.stepName || '步骤' + (idx + 1) }}</span>
-              <span class="debug-step-api">{{ step.method }} {{ step.url }}</span>
-              <span class="debug-step-time">{{ step.durationMs }}ms</span>
+                <div v-for="(step, idx) in round.steps" :key="step.stepId ?? idx" class="debug-step">
+                  <div class="debug-step-header">
+                    <el-tag size="small" :type="stepStatusType(step.status)">{{ step.status }}</el-tag>
+                    <span class="debug-step-title">{{ idx + 1 }}. {{ step.stepName || '步骤' + (idx + 1) }}</span>
+                    <span class="debug-step-api">{{ step.method }} {{ step.url }}</span>
+                    <span class="debug-step-time">{{ step.durationMs }}ms</span>
+                  </div>
+                  <div v-if="step.errorMsg" class="debug-error">{{ step.errorMsg }}</div>
+
+                  <el-collapse v-if="step.statusCode != null">
+                    <el-collapse-item title="请求详情" :name="'req' + ri + '-' + idx">
+                      <div v-if="step.requestHeaders" class="debug-kv">
+                        <div class="debug-kv-label">请求头</div>
+                        <pre class="debug-pre">{{ formatJson(step.requestHeaders) }}</pre>
+                      </div>
+                      <div v-if="step.requestBody" class="debug-kv">
+                        <div class="debug-kv-label">请求体</div>
+                        <pre class="debug-pre">{{ formatJson(step.requestBody) }}</pre>
+                      </div>
+                    </el-collapse-item>
+                    <el-collapse-item title="响应详情" :name="'resp' + ri + '-' + idx">
+                      <div v-if="step.responseHeaders" class="debug-kv">
+                        <div class="debug-kv-label">响应头</div>
+                        <pre class="debug-pre">{{ formatJson(step.responseHeaders) }}</pre>
+                      </div>
+                      <div v-if="step.responseBody" class="debug-kv">
+                        <div class="debug-kv-label">响应体</div>
+                        <pre class="debug-pre">{{ formatJson(step.responseBody) }}</pre>
+                      </div>
+                    </el-collapse-item>
+                    <el-collapse-item v-if="step.assertResults && step.assertResults.length" title="断言结果" :name="'assert' + ri + '-' + idx">
+                      <AssertionResultTable :rows="step.assertResults" compact />
+                    </el-collapse-item>
+                  </el-collapse>
+                </div>
+              </div>
             </div>
-            <div v-if="step.errorMsg" class="debug-error">{{ step.errorMsg }}</div>
+            <el-empty v-else description="还没有调试结果，点右上角「调试」试运行" :image-size="80" />
+        </el-tab-pane>
 
-            <el-collapse v-if="step.statusCode != null">
-              <el-collapse-item title="请求详情" :name="'req' + ri + '-' + idx">
-                <div v-if="step.requestHeaders" class="debug-kv">
-                  <div class="debug-kv-label">请求头</div>
-                  <pre class="debug-pre">{{ formatJson(step.requestHeaders) }}</pre>
-                </div>
-                <div v-if="step.requestBody" class="debug-kv">
-                  <div class="debug-kv-label">请求体</div>
-                  <pre class="debug-pre">{{ formatJson(step.requestBody) }}</pre>
-                </div>
-              </el-collapse-item>
-              <el-collapse-item title="响应详情" :name="'resp' + ri + '-' + idx">
-                <div v-if="step.responseHeaders" class="debug-kv">
-                  <div class="debug-kv-label">响应头</div>
-                  <pre class="debug-pre">{{ formatJson(step.responseHeaders) }}</pre>
-                </div>
-                <div v-if="step.responseBody" class="debug-kv">
-                  <div class="debug-kv-label">响应体</div>
-                  <pre class="debug-pre">{{ formatJson(step.responseBody) }}</pre>
-                </div>
-              </el-collapse-item>
-              <el-collapse-item v-if="step.assertResults && step.assertResults.length" title="断言结果" :name="'assert' + ri + '-' + idx">
-                <AssertionResultTable :rows="step.assertResults" compact />
-              </el-collapse-item>
-            </el-collapse>
+        <el-tab-pane label="历史调试" name="history">
+          <el-table v-loading="debugHistoryLoading" :data="debugHistory" size="small" empty-text="暂无调试记录">
+            <el-table-column prop="createTime" label="时间" width="170" />
+            <el-table-column prop="caseName" label="用例" min-width="160" show-overflow-tooltip />
+            <el-table-column prop="envName" label="环境" width="110" show-overflow-tooltip />
+            <el-table-column label="结果" width="90">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.status === 'SUCCESS' ? 'success' : 'danger'">
+                  {{ row.status === 'SUCCESS' ? '通过' : '失败' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="通过/总" width="100">
+              <template #default="{ row }">{{ row.passedSteps }}/{{ row.totalSteps }}</template>
+            </el-table-column>
+            <el-table-column prop="durationMs" label="耗时(ms)" width="100" />
+            <el-table-column label="操作" width="80" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openDebugRun(row.debugRunId)">查看</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="debug-history-tip">
+            调试记录独立存放（保留 14 天 / 每个用例最近 10 次），不会出现在报告中心，也不影响任何执行统计。
           </div>
-        </div>
-      </div>
+        </el-tab-pane>
+      </el-tabs>
     </el-drawer>
   </div>
 </template>
@@ -564,7 +597,7 @@ import { getApiList, getModuleOptions, getProjectOptions, getVersionOptions } fr
 import { getEnvDbConfigs, getEnvList } from '@/api/env'
 import { getComponentList } from '@/api/component'
 import { getGeneratorList } from '@/api/generator'
-import { executeCase } from '@/api/execute'
+import { executeDraft, getDebugRun, getDebugRuns, type DebugRunSummary } from '@/api/execute'
 import DatasetSelectDialog from '@/views/dataset/components/DatasetSelectDialog.vue'
 import ExtensionTable from '@/views/case/ExtensionTable.vue'
 import AssertionEditor from '@/components/AssertionEditor.vue'
@@ -676,6 +709,11 @@ const debugEnvId = ref<number | null>(null)
 const debugging = ref(false)
 const debugVisible = ref(false)
 const debugResult = ref<CaseExecuteResult | null>(null)
+/** 调试抽屉页签：本次结果 / 历史调试 */
+const debugTab = ref<'result' | 'history'>('result')
+/** 调试历史（tb_debug_run，独立于执行报告） */
+const debugHistory = ref<DebugRunSummary[]>([])
+const debugHistoryLoading = ref(false)
 
 const rules: FormRules = {
   caseName: [{ required: true, message: '请输入用例名称', trigger: 'blur' }],
@@ -1193,18 +1231,67 @@ function formatJsonField(field: 'requestHeaders' | 'requestParams') {
   }
 }
 
-async function handleDebug() {
-  if (editingId.value === null) {
-    ElMessage.warning('请先保存用例，再进行调试')
+/* ---- 调试（草稿试运行） ---- */
+
+/** 加载调试历史（tb_debug_run，与执行报告列表完全独立） */
+async function loadDebugHistory() {
+  if (!projectStore.currentProject?.id) {
+    debugHistory.value = []
     return
   }
+  debugHistoryLoading.value = true
+  try {
+    const res = await getDebugRuns({ caseId: editingId.value, page: 1, size: 20 })
+    debugHistory.value = res.records
+  } catch {
+    debugHistory.value = []
+  } finally {
+    debugHistoryLoading.value = false
+  }
+}
+
+function onDebugTabChange(name: string | number) {
+  if (name === 'history') loadDebugHistory()
+}
+
+/** 不调试也能看历史：直接打开抽屉并切到历史页签 */
+function openDebugHistory() {
+  debugTab.value = 'history'
+  debugVisible.value = true
+  loadDebugHistory()
+}
+
+/** 回看某次调试：结果快照与「本次结果」同构，直接复用同一套渲染 */
+async function openDebugRun(debugRunId: number) {
+  try {
+    const detail = await getDebugRun(debugRunId)
+    if (!detail?.result) {
+      ElMessage.warning('该条调试记录没有可展示的结果快照')
+      return
+    }
+    debugResult.value = detail.result
+    debugTab.value = 'result'
+  } catch {
+    // 错误提示已由拦截器处理
+  }
+}
+
+async function handleDebug() {
   if (debugEnvId.value === null) {
     ElMessage.warning('请先选择调试环境')
     return
   }
+  if (!validateSteps()) return
   debugging.value = true
   try {
-    debugResult.value = await executeCase(editingId.value, debugEnvId.value, true)
+    // 草稿试运行：不要求先保存，也不产生执行记录（只写 tb_debug_run 留痕）
+    debugResult.value = await executeDraft({
+      envId: debugEnvId.value,
+      caseId: editingId.value,
+      caseName: form.caseName?.trim() || undefined,
+      steps: buildStepsPayload()
+    })
+    debugTab.value = 'result'
     debugVisible.value = true
   } catch {
     // 错误提示已由拦截器处理
@@ -1392,61 +1479,58 @@ function toggleAssertions() {
 const requestTab = ref('headers')
 const showAssertions = ref(false)
 
-async function handleSubmit() {
-  if (!formEl.value) return
-  const valid = await formEl.value.validate().catch(() => false)
-  if (!valid) return
-
-  // 步骤校验
+/**
+ * 步骤校验：保存与调试共用。
+ * 之前调试完全不校验，未选接口的步骤会直接发出空请求；现在统一在这里拦。
+ */
+function validateSteps(): boolean {
   for (let i = 0; i < form.steps.length; i++) {
     const step = form.steps[i]
     if (step.stepType === 2) {
       if (!step.componentId) {
         ElMessage.error(`第 ${i + 1} 步未选择组合组件`)
-        return
+        return false
       }
     } else if (step.stepType === 4) {
       if (!step.dbConfigId) {
         ElMessage.error(`第 ${i + 1} 步未选择数据库`)
-        return
+        return false
       }
       if (!step.sqlText?.trim()) {
         ElMessage.error(`第 ${i + 1} 步未填写 SQL 语句`)
-        return
+        return false
       }
     } else if (step.phase === 'main') {
       if (!step.apiId) {
         ElMessage.error(`第 ${i + 1} 步未选择接口`)
-        return
+        return false
       }
     }
     if (step.requestHeaders?.trim() && !isValidJson(step.requestHeaders)) {
       ElMessage.error(`第 ${i + 1} 步请求头不是合法的 JSON`)
-      return
+      return false
     }
     if (step.requestParams?.trim() && !isValidJson(step.requestParams)) {
       ElMessage.error(`第 ${i + 1} 步请求参数不是合法的 JSON`)
-      return
+      return false
     }
     // 断言配置校验：缺路径/缺期望值/变量名非法等，在保存时就提示，不留到执行期
     for (let k = 0; k < (step.assertions?.length ?? 0); k++) {
       const errors = validateAssertion(step.assertions[k], k)
       if (errors.length > 0) {
         ElMessage.error(`第 ${i + 1} 步：${errors[0]}`)
-        return
+        return false
       }
     }
   }
+  return true
+}
 
-  const projectId = projectStore.currentProject?.id
-  if (!projectId) {
-    ElMessage.warning('请先选择项目')
-    return
-  }
-
+/** 当前编辑态 → 步骤入参（保存与调试共用，保证「调试跑的就是保存后的同一份定义」） */
+function buildStepsPayload(): StepParams[] {
   // 按 前置→主→后置 顺序提交，统一 sortOrder
   rebuildGrouped()
-  const stepsPayload: StepParams[] = form.steps.map((s, i) => ({
+  return form.steps.map((s, i) => ({
     apiId: s.stepType === 1 ? s.apiId : undefined,
     phase: s.phase,
     stepType: s.stepType,
@@ -1466,6 +1550,23 @@ async function handleSubmit() {
     continueOnFail: s.continueOnFail,
     description: s.description?.trim() || undefined
   }))
+}
+
+async function handleSubmit() {
+  if (!formEl.value) return
+  const valid = await formEl.value.validate().catch(() => false)
+  if (!valid) return
+
+  // 步骤校验：保存与调试共用同一套规则
+  if (!validateSteps()) return
+
+  const projectId = projectStore.currentProject?.id
+  if (!projectId) {
+    ElMessage.warning('请先选择项目')
+    return
+  }
+
+  const stepsPayload = buildStepsPayload()
 
   submitting.value = true
   try {
@@ -2002,6 +2103,13 @@ onMounted(async () => {
 /* ---------- 调试结果 ---------- */
 .debug-result {
   padding: 0 4px;
+}
+
+.debug-history-tip {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.6;
 }
 
 .debug-summary {

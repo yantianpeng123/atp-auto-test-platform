@@ -108,6 +108,9 @@ public class ProjectAccessInterceptor implements HandlerInterceptor {
             Map.entry("/api/plan/batch/", "tb_plan_batch"),
             Map.entry("/api/plan/", "tb_test_plan"),
             Map.entry("/api/case/", "tb_test_case"),
+            // 调试记录：id 是 debugRunId，不是 executionId，必须查 tb_debug_run
+            // （否则会拿它去 tb_execution 反查：查不到就放行=越权，撞号则误报 403）
+            Map.entry("/api/execute/debug/", "tb_debug_run"),
             Map.entry("/api/execute/case/", "tb_test_case"),
             Map.entry("/api/execute/history/", "tb_test_case"),
             Map.entry("/api/execute/", "tb_execution"),
