@@ -1,0 +1,9 @@
+编号	案例名称	案例类型	案例性质	优先级	所属模块	前置条件	执行步骤	预期结果
+S01	未携带 token 访问受保护接口	安全	反案例	P0	会话与权限	不登录	调 `GET /api/user/info`	HTTP 401，body `code=401`「未登录或登录已过期」
+S02	篡改 token 签名	安全	反案例	P0	会话与权限	已登录取得 token	修改 token 末位字符后访问 `/api/user/info`	401，认证上下文被清空
+S03	使用过期 token	安全	反案例	P1	会话与权限	构造已过期 token（或改小 `atp.jwt.expiration`）	访问受保护接口	401，提示重新登录
+S04	登出后原 token 立即失效	安全	反案例	P0	会话与权限	已登录	1) 调 `/api/auth/logout` 2) 用同一 token 访问 `/api/user/info`	第 2 步返回 401「登录已失效，请重新登录」；Redis 存在 `atp:token:blacklist:<token>` 且 TTL≈令牌剩余有效期
+S05	登出接口幂等	接口	正案例	P2	会话与权限	—	不带 Authorization 直接调 `/api/auth/logout`	返回 200，不抛异常（token 为空时直接跳过）
+S06	多端同时登录	功能	正案例	P2	会话与权限	同一账号	依次在两个客户端登录，各自访问受保护接口	两个 token 均有效，互不踢下线（无单点登录限制）
+S07	登录失败次数无限制	安全	反案例	P1	会话与权限	账号 admin 存在	用错误密码连续尝试 20 次	每次均返回 `1004`，无锁定、无验证码升级、无延迟（当前无防爆破机制，见风险 D7）
+S08	用户名枚举接口未鉴权	安全	反案例	P2	会话与权限	未登录	未带 token 调 `GET /api/user/check-username?username=admin`	返回 200 且可判断用户是否存在（位于白名单，存在枚举风险 D8）
